@@ -1,7 +1,8 @@
 import unittest
 from datetime import datetime
 
-from eyebreak_core import Config, Effect, Engine, Mode, Row
+from eyebreak_core import (Config, Effect, Engine, Mode, Row, default_pause_kind,
+                           parse_pause_minutes)
 
 T0 = datetime(2026, 11, 27, 9, 0).timestamp()
 
@@ -245,6 +246,160 @@ class EngineOverdueTest(unittest.TestCase):
         self.assertEqual(self.engine.mode, Mode.DUE)
         self.assertNotIn(Effect.BEEP_OVERDUE, effects)
         self.assertEqual(len(self.overdue_rows()), 1)
+
+
+class EnginePauseAwayTest(unittest.TestCase):
+    def setUp(self):
+        self.log = FakeLog()
+        self.engine = Engine(Config(), self.log)
+        self.engine.start_working(t(0))
+
+    def rows(self, event):
+        return [r for r in self.log.rows if r.event == event]
+
+    def to_overdue(self):
+        run(self.engine, t(0), t(20), step=5)
+        self.engine.snooze(t(20), 5)
+        run(self.engine, t(20), t(25), step=5)
+        self.engine.skip(t(25))
+        run(self.engine, t(25), t(40), step=5)
+        self.assertEqual(self.engine.mode, Mode.OVERDUE)
+
+    def test_pause_meeting_custom_minutes(self):
+        run(self.engine, t(0), t(10), step=60)
+        effects = self.engine.pause(t(10), "Meeting", 45)
+        v = self.engine.view()
+        self.assertEqual(self.engine.mode, Mode.PAUSED)
+        self.assertEqual(v.seconds_left, 2700)
+        self.assertEqual(v.color, "blue")
+        self.assertTrue(v.label.startswith("Meeting"))
+        self.assertEqual(v.pause_kind, "Meeting")
+        self.assertEqual(self.engine.stretch, 0)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        effects = run(self.engine, t(10), t(10) + 2700, step=60)
+        (row,) = self.rows("Pause")
+        self.assertEqual((row.detail, row.seconds, row.screen_min),
+                         ("Meeting 45", 2700, 10))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+        self.assertIn(Effect.BEEP_SOFT, effects)
+
+    def test_pause_bad_args_raise(self):
+        for kind, minutes in (("Nap", 10), ("Lunch", 0), ("Lunch", 481)):
+            with self.assertRaises(ValueError):
+                self.engine.pause(t(0), kind, minutes)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_resume_now_logs_actual_length(self):
+        self.engine.pause(t(0), "Lunch", 60)
+        run(self.engine, t(0), t(20), step=60)
+        effects = self.engine.resume_now(t(20))
+        (row,) = self.rows("Pause")
+        self.assertEqual((row.detail, row.seconds), ("Lunch 60", 1200))
+        self.assertNotIn(Effect.BEEP_SOFT, effects)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+
+    def test_resume_now_wrong_mode_raises(self):
+        with self.assertRaises(ValueError):
+            self.engine.resume_now(t(0))
+
+    def test_pause_from_overdue_popup(self):
+        self.to_overdue()
+        effects = self.engine.pause(t(40), "Meeting", 30)
+        self.assertEqual(self.engine.mode, Mode.PAUSED)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        effects = run(self.engine, t(40), t(69), step=60)
+        self.assertEqual(effects, [])
+        self.assertEqual(self.engine.mode, Mode.PAUSED)
+
+    def test_pause_during_break_logs_break_first(self):
+        self.engine.take_break(t(0))
+        self.engine.pause(t(3), "Lunch", 30)
+        self.assertEqual([(r.event, r.detail) for r in self.log.rows],
+                         [("Break", "clicked")])
+        self.assertEqual(self.log.rows[0].seconds, 180)
+        self.assertEqual(self.engine.mode, Mode.PAUSED)
+
+    def test_parse_pause_minutes(self):
+        self.assertEqual(parse_pause_minutes(" 30 "), 30)
+        self.assertEqual(parse_pause_minutes("1"), 1)
+        self.assertEqual(parse_pause_minutes("480"), 480)
+        for bad in ("abc", "", "0", "481", "45.5", "-5"):
+            with self.assertRaises(ValueError, msg=bad):
+                parse_pause_minutes(bad)
+
+    def test_default_pause_kind(self):
+        d = lambda h, m: datetime(2026, 11, 27, h, m)
+        self.assertEqual(default_pause_kind(d(11, 59)), "Meeting")
+        self.assertEqual(default_pause_kind(d(12, 0)), "Lunch")
+        self.assertEqual(default_pause_kind(d(14, 59)), "Lunch")
+        self.assertEqual(default_pause_kind(d(15, 0)), "Meeting")
+
+    def test_idle_5_min_goes_away_then_back(self):
+        run(self.engine, t(0), t(12), step=60)
+        effects = self.engine.tick(t(12), idle_sec=300)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        self.engine.tick(t(17), idle_sec=300)  # still away
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.engine.tick(t(22), idle_sec=0)
+        (row,) = self.rows("Away")
+        self.assertEqual((row.seconds, row.screen_min), (900, 12))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+        self.assertEqual(self.engine.stretch, 0)
+
+    def test_locked_goes_away_immediately(self):
+        self.engine.tick(t(1), idle_sec=2, locked=True)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.engine.tick(t(2), idle_sec=0, locked=True)  # still locked
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.engine.tick(t(3), idle_sec=0)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_away_closes_overdue_popup(self):
+        self.to_overdue()
+        effects = self.engine.tick(t(41), idle_sec=300)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        self.engine.tick(t(45), idle_sec=0)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertIsNone(self.engine.interrupted)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+
+    def test_idle_during_break_is_ignored(self):
+        self.engine.take_break(t(0))
+        self.engine.tick(t(1), idle_sec=600)
+        self.assertEqual(self.engine.mode, Mode.BREAK)
+        self.engine.tick(t(2), idle_sec=0, locked=True)
+        self.assertEqual(self.engine.mode, Mode.BREAK)
+
+    def test_idle_during_pause_is_ignored(self):
+        self.engine.pause(t(0), "Meeting", 30)
+        self.engine.tick(t(1), idle_sec=600, locked=True)
+        self.assertEqual(self.engine.mode, Mode.PAUSED)
+
+    def test_sleep_gap_counts_as_away(self):
+        run(self.engine, t(0), t(5), step=60)
+        self.engine.tick(t(125))
+        (row,) = self.rows("Away")
+        self.assertEqual(row.seconds, 7200)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+        self.assertEqual(self.engine.stretch, 0)
+
+    def test_sleep_gap_during_break_runs_countdown(self):
+        self.engine.take_break(t(0))
+        self.engine.tick(t(120))
+        self.assertEqual(self.rows("Away"), [])
+        self.assertEqual(self.rows("Break")[0].detail, "auto")
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_clock_going_backwards_is_ignored(self):
+        run(self.engine, t(0), t(10), step=60)
+        self.engine.tick(t(10) - 3600)
+        self.assertEqual(self.engine.view().seconds_left, 600)
 
 
 if __name__ == "__main__":

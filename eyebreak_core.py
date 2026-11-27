@@ -145,6 +145,21 @@ _COLORS = {
 }
 
 
+def parse_pause_minutes(text: str, max_min: int = PAUSE_MAX_MIN) -> int:
+    """Parse user-typed pause minutes; ValueError message is user-facing."""
+    s = text.strip()
+    if not (s.isascii() and s.isdigit()):
+        raise ValueError("Enter whole minutes, e.g. 30")
+    n = int(s)
+    if not 1 <= n <= max_min:
+        raise ValueError(f"Enter 1 to {max_min} minutes")
+    return n
+
+
+def default_pause_kind(now: datetime) -> str:
+    return "Lunch" if LUNCH_HOURS[0] <= now.hour < LUNCH_HOURS[1] else "Meeting"
+
+
 def _mmss(seconds: float) -> str:
     s = max(0, int(seconds))
     return f"{s // 60:02d}:{s % 60:02d}"
@@ -167,6 +182,12 @@ class Engine:
         self.overdue_next: float = 0.0  # when the next repeat alert is due
         # (mode, left) of the countdown the overdue alert interrupted
         self.interrupted: "tuple[Mode, float] | None" = None
+        self.away_from: float = 0.0
+        self.away_screen_min: int = 0
+        self.pause_kind: "str | None" = None
+        self.pause_minutes: int = 0
+        self.pause_started: float = 0.0
+        self.pause_screen_min: int = 0
 
     # -- helpers -------------------------------------------------------
     def _screen_min(self) -> int:
@@ -212,20 +233,39 @@ class Engine:
             label = "Away"
         elif m == Mode.DAY_ENDED:
             label = "Day ended"
-        else:  # PAUSED: Task 4 supplies the kind
-            label = f"Pause {_mmss(self.left)}"
+        else:  # PAUSED
+            label = f"{self.pause_kind} {_mmss(self.left)}"
         color = _COLORS[m]
         if (m in (Mode.WORK, Mode.SNOOZED, Mode.DUE)
                 and self.stretch >= self.config.overdue_sec):
             color = "red"
         skip_left = self.interrupted[1] if (
             m == Mode.OVERDUE and self.interrupted) else None
-        return View(m, left, self._screen_min(), color, label, skip_left)
+        return View(m, left, self._screen_min(), color, label, skip_left,
+                    self.pause_kind if m == Mode.PAUSED else None)
 
     def tick(self, now: float, idle_sec: float = 0.0,
              locked: bool = False) -> list[Effect]:
         dt = max(0.0, now - self.last_tick)
         self.last_tick = now
+        away_sec = self.config.away_sec
+        if self.mode in _SCREEN:
+            if dt >= away_sec:  # machine slept: the gap was time away
+                self._log(now, "Away", "", dt, self._screen_min())
+                self._enter_work(now, reset_stretch=True)
+                return [Effect.HIDE_POPUP]
+            if idle_sec >= away_sec or locked:
+                self.away_from = now if locked else now - idle_sec
+                self.away_screen_min = self._screen_min()
+                self.mode = Mode.AWAY
+                self.interrupted = None
+                return [Effect.HIDE_POPUP]
+        elif self.mode == Mode.AWAY:
+            if idle_sec < away_sec and not locked:
+                self._log(now, "Away", "", now - self.away_from,
+                          self.away_screen_min)
+                self._enter_work(now, reset_stretch=True)
+            return []
         if self.mode in _SCREEN:
             self.stretch += dt
         if self.mode in _COUNTDOWN:
@@ -250,6 +290,9 @@ class Engine:
         elif self.mode == Mode.OVERDUE and now >= self.overdue_next:
             self.overdue_next = now + self.config.overdue_repeat_sec
             effects += [Effect.BEEP_OVERDUE, Effect.RAISE_POPUP]
+        elif self.mode == Mode.PAUSED and self.left <= 0:
+            self._end_pause(now)
+            effects += [Effect.BEEP_SOFT]
         elif self.mode == Mode.BREAK and self.left <= 0:
             self._log(now, "Break", "auto", now - self.break_started,
                       self.break_screen_min)
@@ -294,3 +337,35 @@ class Engine:
         if resume:
             self.mode, self.left = resume  # finish the remaining minutes
         return [Effect.HIDE_POPUP]
+
+    def pause(self, now: float, kind: str, minutes: int) -> list[Effect]:
+        self._require(Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED,
+                      Mode.BREAK)
+        if kind not in ("Meeting", "Lunch"):
+            raise ValueError("kind must be Meeting or Lunch")
+        if not 1 <= minutes <= PAUSE_MAX_MIN:
+            raise ValueError(f"minutes must be 1 to {PAUSE_MAX_MIN}")
+        if self.mode == Mode.BREAK:
+            self._log(now, "Break", "clicked", now - self.break_started,
+                      self.break_screen_min)
+        self.pause_screen_min = self._screen_min()
+        self.pause_kind = kind
+        self.pause_minutes = minutes
+        self.pause_started = now
+        self.mode = Mode.PAUSED
+        self.left = float(minutes * self.config.minute)
+        self.stretch = 0.0
+        self.overdue_logged = False
+        self.interrupted = None
+        self.last_tick = now
+        return [Effect.HIDE_POPUP]
+
+    def resume_now(self, now: float) -> list[Effect]:
+        self._require(Mode.PAUSED)
+        self._end_pause(now)
+        return []
+
+    def _end_pause(self, now: float) -> None:
+        self._log(now, "Pause", f"{self.pause_kind} {self.pause_minutes}",
+                  now - self.pause_started, self.pause_screen_min)
+        self._enter_work(now, reset_stretch=True)
