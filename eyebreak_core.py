@@ -2,6 +2,7 @@
 import csv
 import html
 import json
+import math
 import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -232,8 +233,12 @@ class Engine:
         self.last_activity = now
         self._enter_work(now, reset_stretch=True)
 
-    def begin(self, now: float, rows: "list[Row]") -> list[Effect]:
-        """Called once per launch with the existing log (spec 5.4)."""
+    def begin(self, now: float, rows: "list[Row]",
+              last_seen: "float | None" = None,
+              last_screen_min: int = 0) -> list[Effect]:
+        """Called once per launch with the existing log (spec 5.4).
+        `last_seen` / `last_screen_min` come from the saved state and give a
+        better auto DayEnd after a shutdown."""
         self._log(now, "Start")
         today = datetime.fromtimestamp(now).date()
         markers = [(i, r) for i, r in enumerate(rows)
@@ -250,7 +255,12 @@ class Engine:
             return [Effect.HIDE_POPUP]
         if last and last[1].event == "DayStart":
             end = max(r.time for r in rows[last[0]:])
-            self.log.append(Row(end, "DayEnd", "auto", 0, 0))
+            screen_min = 0
+            if last_seen is not None:
+                seen = datetime.fromtimestamp(last_seen)
+                if seen.date() == last[1].time.date() and seen > end:
+                    end, screen_min = seen, last_screen_min
+            self.log.append(Row(end, "DayEnd", "auto", 0, screen_min))
         self._log(now, "DayStart")
         self.start_working(now)
         return [Effect.HIDE_POPUP]
@@ -284,6 +294,11 @@ class Engine:
         self._log(now, "DayStart")
         self.start_working(now)
         return [Effect.HIDE_POPUP]
+
+    def snapshot(self) -> dict:
+        """What the UI saves to state.json so a shutdown can be closed well."""
+        return {"last_activity": self.last_activity,
+                "screen_min": self._screen_min()}
 
     def quit(self, now: float) -> None:
         self._log(now, "Quit", "", 0, self._screen_min())
@@ -743,6 +758,30 @@ def save_settings(path: Path, settings: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(settings), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def load_state(path: Path) -> dict:
+    """Saved last_activity (float) and screen_min (int); {} on any problem,
+    and any key of the wrong type is left out."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    state = {}
+    v = data.get("last_activity")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        state["last_activity"] = float(v)
+    v = data.get("screen_min")
+    if isinstance(v, int) and not isinstance(v, bool):
+        state["screen_min"] = v
+    return state
+
+
+def save_state(path: Path, state: dict) -> None:
+    """Atomic write, like save_settings."""
+    save_settings(path, state)
 
 
 def clamp_position(x, y, win_w, win_h, screen_w, screen_h, margin=16):

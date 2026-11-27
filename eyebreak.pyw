@@ -1,7 +1,7 @@
 """EyeBreak: Windows UI shell (tkinter) around eyebreak_core.
 
 Run with pythonw. Options: --fast (1 minute = 1 second, for testing) and
---data-dir PATH (log, settings.json and dashboard.html; default: this folder).
+--data-dir PATH (log, settings.json, state.json and dashboard.html; default: this folder).
 """
 import argparse
 import ctypes
@@ -146,6 +146,8 @@ class App:
         self.sock = sock
         self.settings_path = data_dir / "settings.json"
         self.settings = core.load_settings(self.settings_path)
+        self.state_path = data_dir / "state.json"
+        self.state_saved_at = 0.0  # monotonic time of the last state save
         self.log = core.CsvLog(data_dir / "eye-breaks-log.csv")
         self.engine = core.Engine(core.Config.fast() if fast else core.Config(),
                                   self.log)
@@ -193,7 +195,10 @@ class App:
 
     # -- startup / exit ------------------------------------------------
     def run(self) -> None:
-        self.apply(self.engine.begin(time.time(), self.log.read_all()))
+        state = core.load_state(self.state_path)
+        self.apply(self.engine.begin(
+            time.time(), self.log.read_all(), state.get("last_activity"),
+            state.get("screen_min", 0)))
         if self.settings["startup"] and not self.fast:
             self.update_startup(True)
         threading.Thread(target=serve_instance, daemon=True, args=(
@@ -210,6 +215,7 @@ class App:
     def quit(self) -> None:
         # The window must close even if logging the Quit row fails; an
         # exception still reaches report_callback_exception and is logged.
+        self.save_state()
         try:
             self.engine.quit(time.time())
         finally:
@@ -228,10 +234,20 @@ class App:
             self.apply(self.engine.tick(time.time(), idle_seconds(),
                                         screen_locked()))
             self.tick_failures = 0
+            if time.monotonic() - self.state_saved_at >= 60:
+                self.save_state()
         except Exception:
             self.on_tick_error(traceback.format_exc())
         finally:
             self.root.after(1000, self.loop)
+
+    def save_state(self) -> None:
+        """Write state.json (last activity, screen minutes); never fatal."""
+        self.state_saved_at = time.monotonic()
+        try:
+            core.save_state(self.state_path, self.engine.snapshot())
+        except OSError:
+            write_error(self.data_dir, traceback.format_exc())
 
     def on_tick_error(self, text: str) -> None:
         """Log a failing tick at most once a minute; after 10 failures in a

@@ -494,6 +494,39 @@ class EngineDayTest(unittest.TestCase):
         self.assertEqual(self.log.rows[2].time, dt(27, 8, 50))
         self.assertEqual(self.engine.mode, Mode.WORK)
 
+    def open_day_rows(self):
+        return [Row(dt(26, 9), "DayStart"), Row(dt(26, 15, 0), "Skip")]
+
+    def test_begin_uses_last_seen_when_later_same_day(self):
+        self.engine.begin(ts(27, 8, 50), self.open_day_rows(),
+                          last_seen=ts(26, 18, 30), last_screen_min=7)
+        end = self.log.rows[1]
+        self.assertEqual((end.event, end.detail), ("DayEnd", "auto"))
+        self.assertEqual((end.time, end.screen_min), (dt(26, 18, 30), 7))
+
+    def test_begin_ignores_last_seen_from_another_day(self):
+        self.engine.begin(ts(27, 8, 50), self.open_day_rows(),
+                          last_seen=ts(25, 18, 30), last_screen_min=7)
+        end = self.log.rows[1]
+        self.assertEqual((end.time, end.screen_min), (dt(26, 15, 0), 0))
+
+    def test_begin_keeps_last_row_when_later_than_last_seen(self):
+        self.engine.begin(ts(27, 8, 50), self.open_day_rows(),
+                          last_seen=ts(26, 14, 0), last_screen_min=7)
+        end = self.log.rows[1]
+        self.assertEqual((end.time, end.screen_min), (dt(26, 15, 0), 0))
+
+    def test_begin_falls_back_to_last_row_without_last_seen(self):
+        self.engine.begin(ts(27, 8, 50), self.open_day_rows(), last_seen=None)
+        end = self.log.rows[1]
+        self.assertEqual((end.time, end.screen_min), (dt(26, 15, 0), 0))
+
+    def test_snapshot(self):
+        self.engine.begin(t(0), [])
+        run(self.engine, t(0), t(5), step=60)
+        self.assertEqual(self.engine.snapshot(),
+                         {"last_activity": t(5), "screen_min": 5})
+
     def test_launch_next_day_after_closed_day_no_auto_dayend(self):
         rows = [Row(dt(26, 9), "DayStart"), Row(dt(26, 18), "DayEnd", "manual")]
         self.engine.begin(ts(27, 8, 50), rows)

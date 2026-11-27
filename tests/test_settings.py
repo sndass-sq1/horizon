@@ -33,6 +33,29 @@ class SettingsTests(unittest.TestCase):
     def test_clamp_default_when_window_larger_than_screen(self):
         self.assertEqual(core.clamp_position(None, None, 2000, 1200, 1920, 1080), (0, 0))
 
+    def test_load_state_missing_or_damaged(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state.json"
+            self.assertEqual(core.load_state(p), {})
+            for text in ("{not json", "[1,2]", '{"last_activity":"x","screen_min":1.5}',
+                         '{"last_activity":true,"screen_min":true}'):
+                p.write_text(text, encoding="utf-8")
+                self.assertEqual(core.load_state(p), {})
+
+    def test_load_state_partial_types(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state.json"
+            p.write_text('{"last_activity":5,"screen_min":"x"}', encoding="utf-8")
+            self.assertEqual(core.load_state(p), {"last_activity": 5.0})
+
+    def test_save_state_round_trip_atomic(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state.json"
+            core.save_state(p, {"last_activity": 1234.5, "screen_min": 7})
+            self.assertEqual(core.load_state(p),
+                             {"last_activity": 1234.5, "screen_min": 7})
+            self.assertEqual([f.name for f in Path(d).iterdir()], ["state.json"])
+
     def test_save_and_load_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "s.json"
