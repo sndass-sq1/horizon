@@ -1,6 +1,8 @@
 """EyeBreak core logic: no UI, no Windows-only imports."""
 import csv
 import html
+import json
+import os
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from enum import Enum
@@ -658,3 +660,54 @@ def write_dashboard(path: Path, rows: list, today: date) -> Path:
     path = Path(path)
     path.write_text(build_dashboard(rows, today), encoding="utf-8")
     return path
+
+
+# ---------------------------------------------------------------- settings
+
+DEFAULT_SETTINGS = {"x": None, "y": None, "startup": True}
+STARTUP_FILENAME = "EyeBreak.cmd"
+
+
+def load_settings(path: Path) -> dict:
+    """Defaults merged with the file; any problem gives the defaults."""
+    settings = dict(DEFAULT_SETTINGS)
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return settings
+    if isinstance(data, dict):
+        settings.update(data)
+    return settings
+
+
+def save_settings(path: Path, settings: dict) -> None:
+    """Atomic write: temp file in the same folder, then os.replace."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(settings), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def clamp_position(x, y, win_w, win_h, screen_w, screen_h, margin=16):
+    """Keep the whole window on screen; None gives the bottom-right default."""
+    if x is None or y is None:
+        return (screen_w - win_w - margin, screen_h - win_h - margin - 40)
+    x = max(0, min(int(x), screen_w - win_w))
+    y = max(0, min(int(y), screen_h - win_h))
+    return (x, y)
+
+
+def startup_cmd_text(pythonw: str, script: str) -> str:
+    return '@start "" "' + pythonw + '" "' + script + '"\r\n'
+
+
+def set_startup(enabled: bool, startup_dir: Path, pythonw: str, script: str) -> None:
+    target = Path(startup_dir) / STARTUP_FILENAME
+    if enabled:
+        with open(target, "w", encoding="utf-8", newline="") as f:
+            f.write(startup_cmd_text(pythonw, script))
+    else:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
