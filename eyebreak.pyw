@@ -24,6 +24,7 @@ core = None  # eyebreak_core, imported in main() so a failure gets logged
 PORT = 47820
 PORT_FAST = 47821
 MINI_W, MINI_H = 160, 40
+DRAG_THRESHOLD = 4  # pixels a press must move before it counts as a drag
 MINI_COLORS = {  # view().color -> (background, text)
     "grey": ("#e1e4e8", "#24292f"),
     "yellow": ("#ffd33d", "#24292f"),
@@ -170,6 +171,10 @@ class App:
         root.bind("<Double-Button-1>", lambda e: self.show_summary())
         root.bind("<Button-3>", self.show_menu)
         self.drag = None
+        self.topmost_at = 0.0  # last time -topmost was re-applied
+        self.tick_failures = 0  # consecutive tick exceptions
+        self.tick_error_logged_at = 0.0
+        self.tick_error_shown = False
         self.menu = tk.Menu(root, tearoff=0)
         self.startup_var = tk.BooleanVar(value=self.settings["startup"])
 
@@ -196,6 +201,12 @@ class App:
         self.root.after(1000, self.loop)
         self.root.mainloop()
 
+    def confirm_quit(self) -> None:
+        if self.messagebox.askyesno(
+                "EyeBreak", "Quit EyeBreak? Reminders will stop until you "
+                "start it again.", parent=self.root):
+            self.quit()
+
     def quit(self) -> None:
         # The window must close even if logging the Quit row fails; an
         # exception still reaches report_callback_exception and is logged.
@@ -216,8 +227,24 @@ class App:
         try:
             self.apply(self.engine.tick(time.time(), idle_seconds(),
                                         screen_locked()))
+            self.tick_failures = 0
+        except Exception:
+            self.on_tick_error(traceback.format_exc())
         finally:
             self.root.after(1000, self.loop)
+
+    def on_tick_error(self, text: str) -> None:
+        """Log a failing tick at most once a minute; after 10 failures in a
+        row tell the user once, since reminders have stopped working."""
+        self.tick_failures += 1
+        now = time.monotonic()
+        if now - self.tick_error_logged_at >= 60 or not self.tick_error_logged_at:
+            self.tick_error_logged_at = now
+            write_error(self.data_dir, text)
+        if self.tick_failures >= 10 and not self.tick_error_shown:
+            self.tick_error_shown = True
+            # A native box on its own thread, so the Tk loop keeps running.
+            threading.Thread(target=show_tick_failure, daemon=True).start()
 
     def act(self, action) -> None:
         """Run an engine action (a function of `now`) and apply its effects."""
@@ -248,6 +275,7 @@ class App:
         self.refresh()
 
     def refresh(self) -> None:
+        self.keep_mini_visible()
         view = self.engine.view()
         bg, fg = MINI_COLORS[view.color]
         self.mini.config(text="\U0001F441  " + view.label, bg=bg, fg=fg)
@@ -258,28 +286,50 @@ class App:
             live["countdown"].config(text=mmss(view.seconds_left))
 
     # -- mini window ---------------------------------------------------
+    def keep_mini_visible(self) -> None:
+        """Win+D or a display change can hide the borderless window, which
+        has no taskbar entry: bring it back, and re-assert -topmost about
+        once a minute."""
+        root = self.root
+        if root.state() != "normal":
+            root.deiconify()
+        now = time.monotonic()
+        if now - self.topmost_at >= 60:
+            self.topmost_at = now
+            root.attributes("-topmost", True)
+
     def show_mini(self) -> None:
         self.root.deiconify()
         self.root.attributes("-topmost", True)
         self.root.lift()
 
     def drag_start(self, event) -> None:
+        # (offset x, offset y, press x, press y, moved)
         self.drag = (event.x_root - self.root.winfo_x(),
-                     event.y_root - self.root.winfo_y(), False)
+                     event.y_root - self.root.winfo_y(),
+                     event.x_root, event.y_root, False)
 
     def drag_move(self, event) -> None:
         if self.drag:
-            dx, dy, _ = self.drag
+            dx, dy, px, py, moved = self.drag
+            if not moved and max(abs(event.x_root - px),
+                                 abs(event.y_root - py)) < DRAG_THRESHOLD:
+                return  # still a click, not a drag
             self.root.geometry(f"+{event.x_root - dx}+{event.y_root - dy}")
-            self.drag = (dx, dy, True)
+            self.drag = (dx, dy, px, py, True)
 
     def drag_end(self, event) -> None:
-        moved = self.drag and self.drag[2]
+        if self.drag is None:
+            return
+        moved = self.drag[4]
         self.drag = None
         if moved:
             self.settings["x"] = self.root.winfo_x()
             self.settings["y"] = self.root.winfo_y()
             core.save_settings(self.settings_path, self.settings)
+        elif self.engine.mode in (core.Mode.DUE, core.Mode.OVERDUE,
+                                  core.Mode.BREAK):
+            self.show_popup()  # a click brings a covered pop-up back
 
     def show_menu(self, event) -> None:
         Mode = core.Mode
@@ -309,7 +359,7 @@ class App:
                           command=self.toggle_startup,
                           state="disabled" if self.fast else "normal")
         m.add_separator()
-        m.add_command(label="Quit", command=self.quit)
+        m.add_command(label="Quit", command=self.confirm_quit)
         try:
             m.tk_popup(event.x_root, event.y_root)
         finally:
@@ -521,6 +571,17 @@ def show_fatal(error: Exception) -> None:
             "Details in eyebreak-error.log.", "EyeBreak", 0x10 | 0x10000 | 0x40000)
     except Exception:
         pass  # already logged; there is no other way to report it
+
+
+def show_tick_failure() -> None:
+    """Shown once when the timer keeps failing (see App.on_tick_error)."""
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None, "EyeBreak has a problem and reminders may not work.\n\n"
+            "Details in eyebreak-error.log. Restarting EyeBreak may help.",
+            "EyeBreak", 0x30 | 0x10000 | 0x40000)
+    except Exception:
+        pass  # already logged
 
 
 def parse_args(argv):
