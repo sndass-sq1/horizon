@@ -527,6 +527,40 @@ class EngineDayTest(unittest.TestCase):
         self.assertEqual(self.engine.mode, Mode.WORK)
         self.assertIn(Effect.HIDE_POPUP, effects)
 
+    def test_sleep_overnight_wake_at_lockscreen_dayend_at_last_activity(self):
+        self.engine.begin(ts(26, 17), [])
+        self.engine.tick(ts(26, 18, 30), idle_sec=0)
+        self.engine.tick(ts(27, 8, 45), idle_sec=2, locked=True)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.log.rows.clear()
+        self.engine.tick(ts(27, 8, 46), idle_sec=0)
+        self.assertEqual(self.events(), [("DayEnd", "auto"), ("DayStart", "")])
+        self.assertEqual(self.log.rows[0].time, dt(26, 18, 30))
+        self.assertEqual(self.log.rows[1].time, dt(27, 8, 46))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_sleep_overnight_wake_at_desktop_dayend_at_last_activity(self):
+        self.engine.begin(ts(26, 17), [])
+        self.engine.tick(ts(26, 18, 30), idle_sec=0)
+        self.log.rows.clear()
+        self.engine.tick(ts(27, 8, 45), idle_sec=0)
+        self.assertEqual(self.log.rows[0].time, dt(26, 18, 30))
+
+    def test_rollover_closes_open_pause(self):
+        self.engine.begin(ts(26, 23, 40), [])
+        self.engine.pause(ts(26, 23, 50), "Meeting", 30)
+        self.log.rows.clear()
+        self.engine.tick(ts(27, 0, 5), idle_sec=0)
+        self.assertEqual([(r.event, r.detail) for r in self.log.rows],
+                         [("Pause", "Meeting 30"), ("DayEnd", "auto"),
+                          ("DayStart", "")])
+        self.assertEqual(self.log.rows[0].seconds, 900)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_tick_before_begin_does_not_roll_over(self):
+        self.engine.tick(ts(27, 9), idle_sec=0)
+        self.assertEqual([r.event for r in self.log.rows if r.event != "Away"], [])
+
     def test_rollover_waits_for_real_activity(self):
         self.engine.begin(ts(26, 23, 50), [])
         self.log.rows.clear()

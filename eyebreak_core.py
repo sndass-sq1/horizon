@@ -246,19 +246,23 @@ class Engine:
     def end_day(self, now: float) -> list[Effect]:
         self._require(Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED,
                       Mode.BREAK, Mode.PAUSED, Mode.AWAY)
-        if self.mode == Mode.BREAK:
-            self._log(now, "Break", "clicked", now - self.break_started,
-                      self.break_screen_min)
-        elif self.mode == Mode.PAUSED:
-            self._end_pause(now)
-        elif self.mode == Mode.AWAY:
-            self._log(now, "Away", "", max(0, now - self.away_from),
-                      self.away_screen_min)
+        self._close_open(now, include_away=True)
         self._log(now, "DayEnd", "manual", 0, self._screen_min())
         self.mode = Mode.DAY_ENDED
         self.interrupted = None
         self.last_tick = now
         return [Effect.HIDE_POPUP]
+
+    def _close_open(self, now: float, include_away: bool) -> None:
+        """Log the Break/Pause (and optionally Away) row that is still open."""
+        if self.mode == Mode.BREAK:
+            self._log(now, "Break", "clicked", max(0, now - self.break_started),
+                      self.break_screen_min)
+        elif self.mode == Mode.PAUSED:
+            self._end_pause(now)
+        elif self.mode == Mode.AWAY and include_away:
+            self._log(now, "Away", "", max(0, now - self.away_from),
+                      self.away_screen_min)
 
     def start_day(self, now: float) -> list[Effect]:
         self._require(Mode.DAY_ENDED)
@@ -303,9 +307,14 @@ class Engine:
         self.last_tick = now
         away_sec = self.config.away_sec
         active = idle_sec < away_sec and not locked
-        if active and self.day != datetime.fromtimestamp(now).date():
+        fresh = active and self.mode not in (Mode.AWAY, Mode.DAY_ENDED)
+        if fresh and (dt < away_sec or self.mode in (Mode.BREAK, Mode.PAUSED)):
+            self.last_activity = now - idle_sec
+        if (active and self.day is not None
+                and self.day != datetime.fromtimestamp(now).date()):
             effects = [Effect.HIDE_POPUP]
             if self.mode != Mode.DAY_ENDED:
+                self._close_open(self.last_activity, include_away=False)
                 self._log(self.last_activity, "DayEnd", "auto", 0,
                           self._screen_min())
             self._log(now, "DayStart")
@@ -313,7 +322,7 @@ class Engine:
             return effects
         if self.mode == Mode.DAY_ENDED:
             return []
-        if self.mode != Mode.AWAY:
+        if fresh:
             self.last_activity = now - idle_sec
         if self.mode in _SCREEN:
             if dt >= away_sec:  # machine slept: the gap was time away
@@ -440,5 +449,5 @@ class Engine:
 
     def _end_pause(self, now: float) -> None:
         self._log(now, "Pause", f"{self.pause_kind} {self.pause_minutes}",
-                  now - self.pause_started, self.pause_screen_min)
+                  max(0, now - self.pause_started), self.pause_screen_min)
         self._enter_work(now, reset_stretch=True)
