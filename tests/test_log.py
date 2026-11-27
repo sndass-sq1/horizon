@@ -76,6 +76,14 @@ class CsvLogTests(unittest.TestCase):
         self.assertEqual(got[0], row(5))
         self.assertEqual(got[-1].detail, "ok")
 
+    def test_append_adds_missing_trailing_newline(self):
+        self.path.write_text(HEADER_LINE + "\n2026-11-27 09:00:05,Snooze,5,0,20",
+                             encoding="utf-8")
+        self.log.append(row(6))
+        self.assertEqual(self.lines()[1:], ["2026-11-27 09:00:05,Snooze,5,0,20",
+                                            "2026-11-27 09:00:06,Snooze,5,0,20"])
+        self.assertEqual(self.log.read_all(), [row(5), row(6)])
+
     def test_read_missing_file_is_empty(self):
         self.assertEqual(self.log.read_all(), [])
 

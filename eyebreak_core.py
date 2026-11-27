@@ -74,10 +74,17 @@ class CsvLog:
         self._pending.append(row)
         try:
             need_header = not self.path.exists() or self.path.stat().st_size == 0
+            need_newline = False
+            if not need_header:
+                with open(self.path, "rb") as f:
+                    f.seek(-1, os.SEEK_END)
+                    need_newline = f.read(1) not in (b"\n", b"\r")
             with open(self.path, "a", newline="", encoding="utf-8") as f:
                 w = csv.writer(f, lineterminator="\n")
                 if need_header:
                     w.writerow(HEADER)
+                if need_newline:
+                    f.write("\n")
                 for r in self._pending:
                     w.writerow([r.time.strftime(TIME_FMT), r.event, r.detail,
                                 r.seconds, r.screen_min])
