@@ -88,6 +88,33 @@ def screen_locked() -> bool:
     return False
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+def monitor_work_area(x: int, y: int, w: int, h: int):
+    """(left, top, right, bottom) work area of the monitor that overlaps the
+    rectangle, or None when no monitor does (e.g. it was unplugged)."""
+    user32 = ctypes.windll.user32
+    user32.MonitorFromRect.restype = ctypes.c_void_p
+    user32.MonitorFromRect.argtypes = (ctypes.POINTER(wintypes.RECT),
+                                       wintypes.DWORD)
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    user32.GetMonitorInfoW.argtypes = (ctypes.c_void_p,
+                                       ctypes.POINTER(MONITORINFO))
+    rect = wintypes.RECT(x, y, x + w, y + h)
+    monitor = user32.MonitorFromRect(ctypes.byref(rect), 0)  # DEFAULTTONULL
+    if not monitor:
+        return None
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return None
+    r = info.rcWork
+    return (r.left, r.top, r.right, r.bottom)
+
+
 def play(effect) -> None:
     import winsound
     count, freq, ms = BEEPS[effect.value]
@@ -161,9 +188,7 @@ class App:
         root.title("EyeBreak")
         root.overrideredirect(True)
         root.attributes("-topmost", True)
-        x, y = core.clamp_position(self.settings["x"], self.settings["y"],
-                                   MINI_W, MINI_H, root.winfo_screenwidth(),
-                                   root.winfo_screenheight())
+        x, y = self.initial_position()
         root.geometry(f"{MINI_W}x{MINI_H}+{x}+{y}")
         self.mini = tk.Label(root, font=(FONT, 12, "bold"))
         self.mini.pack(fill="both", expand=True)
@@ -192,6 +217,25 @@ class App:
         self.pause_dialog = None
         self.pause_entry = None
         self.summary = None
+
+    def initial_position(self):
+        """Saved spot, clamped into the monitor it is on; the default
+        bottom-right of the primary screen when it is on none (any more)."""
+        sx, sy = self.settings["x"], self.settings["y"]
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        if sx is not None and sy is not None:
+            try:
+                area = monitor_work_area(sx, sy, MINI_W, MINI_H)
+            except Exception:
+                write_error(self.data_dir, traceback.format_exc())
+                area = (0, 0, screen_w, screen_h)
+            if area is not None:
+                left, top, right, bottom = area
+                return core.clamp_position(sx, sy, MINI_W, MINI_H, right,
+                                           bottom, left=left, top=top)
+        return core.clamp_position(None, None, MINI_W, MINI_H, screen_w,
+                                   screen_h)
 
     # -- startup / exit ------------------------------------------------
     def run(self) -> None:

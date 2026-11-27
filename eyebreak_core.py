@@ -784,13 +784,16 @@ def save_state(path: Path, state: dict) -> None:
     save_settings(path, state)
 
 
-def clamp_position(x, y, win_w, win_h, screen_w, screen_h, margin=16):
-    """Keep the whole window on screen; None gives the bottom-right default."""
+def clamp_position(x, y, win_w, win_h, screen_w, screen_h, margin=16,
+                   left=0, top=0):
+    """Keep the whole window inside the area (left, top)-(screen_w, screen_h)
+    (right and bottom edges, so a monitor left of the primary has negative
+    left); None gives the bottom-right default of that area."""
     if x is None or y is None:
-        return (max(0, screen_w - win_w - margin),
-                max(0, screen_h - win_h - margin - 40))
-    x = max(0, min(int(x), screen_w - win_w))
-    y = max(0, min(int(y), screen_h - win_h))
+        return (max(left, screen_w - win_w - margin),
+                max(top, screen_h - win_h - margin - 40))
+    x = max(left, min(int(x), screen_w - win_w))
+    y = max(top, min(int(y), screen_h - win_h))
     return (x, y)
 
 

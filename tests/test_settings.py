@@ -33,6 +33,23 @@ class SettingsTests(unittest.TestCase):
     def test_clamp_default_when_window_larger_than_screen(self):
         self.assertEqual(core.clamp_position(None, None, 2000, 1200, 1920, 1080), (0, 0))
 
+    def test_clamp_into_monitor_left_of_primary(self):
+        area = dict(left=-1920, top=0)
+        self.assertEqual(core.clamp_position(-1500, 100, 160, 40, 0, 1080, **area),
+                         (-1500, 100))
+        self.assertEqual(core.clamp_position(-2500, 100, 160, 40, 0, 1080, **area),
+                         (-1920, 100))
+        self.assertEqual(core.clamp_position(-50, 2000, 160, 40, 0, 1080, **area),
+                         (-160, 1040))
+
+    def test_clamp_monitor_with_offset_top_and_default(self):
+        self.assertEqual(core.clamp_position(2000, 10, 160, 40, 3840, 1080,
+                                             left=1920, top=100),
+                         (2000, 100))
+        self.assertEqual(core.clamp_position(None, None, 160, 40, 0, 1080,
+                                             left=-1920, top=0),
+                         (-160 - 16, 1080 - 40 - 16 - 40))
+
     def test_load_state_missing_or_damaged(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state.json"
