@@ -2,6 +2,7 @@
 import csv
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 
 WORK_MIN = 20
@@ -101,3 +102,162 @@ class CsvLog:
                 return rows
         except OSError:
             return []
+
+
+class Mode(str, Enum):
+    WORK = "WORK"
+    DUE = "DUE"
+    OVERDUE = "OVERDUE"
+    SNOOZED = "SNOOZED"
+    BREAK = "BREAK"
+    PAUSED = "PAUSED"
+    AWAY = "AWAY"
+    DAY_ENDED = "DAY_ENDED"
+
+
+class Effect(str, Enum):
+    SHOW_POPUP = "SHOW_POPUP"
+    RAISE_POPUP = "RAISE_POPUP"
+    HIDE_POPUP = "HIDE_POPUP"
+    BEEP_NORMAL = "BEEP_NORMAL"
+    BEEP_OVERDUE = "BEEP_OVERDUE"
+    BEEP_SOFT = "BEEP_SOFT"
+
+
+@dataclass
+class View:
+    mode: Mode
+    seconds_left: "float | None"
+    screen_min: int
+    color: str  # grey | yellow | red | green | blue
+    label: str
+    skip_left: "float | None" = None
+    pause_kind: "str | None" = None
+
+
+# Modes in which `left` counts down / `stretch` accumulates.
+_COUNTDOWN = (Mode.WORK, Mode.SNOOZED, Mode.BREAK, Mode.PAUSED)
+_SCREEN = (Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED)
+_COLORS = {
+    Mode.WORK: "grey", Mode.DUE: "yellow", Mode.SNOOZED: "yellow",
+    Mode.OVERDUE: "red", Mode.BREAK: "green", Mode.PAUSED: "blue",
+    Mode.AWAY: "grey", Mode.DAY_ENDED: "grey",
+}
+
+
+def _mmss(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
+class Engine:
+    """Pure state machine. Times are epoch seconds; side effects for the UI
+    are returned as lists of Effect, rows are appended to `log`."""
+
+    def __init__(self, config: Config, log):
+        self.config = config
+        self.log = log
+        self.mode = Mode.WORK
+        self.left: float = float(config.work_sec)
+        self.stretch: float = 0.0  # continuous screen seconds
+        self.last_tick: float = 0.0
+        self.break_started: float = 0.0
+        self.break_screen_min: int = 0  # screen minutes when the break began
+
+    # -- helpers -------------------------------------------------------
+    def _screen_min(self) -> int:
+        return int(self.stretch // self.config.minute)
+
+    def _log(self, now: float, event: str, detail: str = "",
+             seconds: int = 0, screen_min: int = 0) -> None:
+        self.log.append(Row(datetime.fromtimestamp(now), event, detail,
+                            int(round(seconds)), screen_min))
+
+    def _require(self, *modes: Mode) -> None:
+        if self.mode not in modes:
+            raise ValueError(f"not allowed in mode {self.mode.value}")
+
+    def _enter_work(self, now: float, reset_stretch: bool) -> None:
+        self.mode = Mode.WORK
+        self.left = float(self.config.work_sec)
+        if reset_stretch:
+            self.stretch = 0.0
+        self.last_tick = now
+
+    # -- public API ----------------------------------------------------
+    def start_working(self, now: float) -> None:
+        """Fresh WORK session with no screen time accumulated; logs nothing."""
+        self._enter_work(now, reset_stretch=True)
+
+    def view(self) -> View:
+        m = self.mode
+        left = self.left if m in _COUNTDOWN else None
+        if m == Mode.WORK:
+            label = _mmss(self.left)
+        elif m == Mode.SNOOZED:
+            label = f"Snoozed {_mmss(self.left)}"
+        elif m == Mode.DUE:
+            label = "Break due"
+        elif m == Mode.OVERDUE:
+            label = f"Overdue {int(self.stretch // self.config.minute)}m"
+        elif m == Mode.BREAK:
+            label = f"Break {_mmss(self.left)}"
+        elif m == Mode.AWAY:
+            label = "Away"
+        elif m == Mode.DAY_ENDED:
+            label = "Day ended"
+        else:  # PAUSED: Task 4 supplies the kind
+            label = f"Pause {_mmss(self.left)}"
+        return View(m, left, self._screen_min(), _COLORS[m], label)
+
+    def tick(self, now: float, idle_sec: float = 0.0,
+             locked: bool = False) -> list[Effect]:
+        dt = max(0.0, now - self.last_tick)
+        self.last_tick = now
+        if self.mode in _SCREEN:
+            self.stretch += dt
+        if self.mode in _COUNTDOWN:
+            self.left -= dt
+        effects: list[Effect] = []
+        if self.mode in (Mode.WORK, Mode.SNOOZED) and self.left <= 0:
+            self.mode = Mode.DUE
+            effects += [Effect.SHOW_POPUP, Effect.BEEP_NORMAL]
+        elif self.mode == Mode.BREAK and self.left <= 0:
+            self._log(now, "Break", "auto", now - self.break_started,
+                      self.break_screen_min)
+            self._enter_work(now, reset_stretch=True)
+            effects += [Effect.BEEP_SOFT, Effect.HIDE_POPUP]
+        return effects
+
+    def take_break(self, now: float) -> list[Effect]:
+        self._require(Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED)
+        self.break_screen_min = self._screen_min()
+        self.break_started = now
+        self.mode = Mode.BREAK
+        self.left = float(self.config.break_sec)
+        self.stretch = 0.0
+        self.last_tick = now
+        return [Effect.HIDE_POPUP]
+
+    def start_next(self, now: float) -> list[Effect]:
+        self._require(Mode.BREAK)
+        self._log(now, "Break", "clicked", now - self.break_started,
+                  self.break_screen_min)
+        self._enter_work(now, reset_stretch=True)
+        return [Effect.HIDE_POPUP]
+
+    def snooze(self, now: float, minutes: int) -> list[Effect]:
+        self._require(Mode.DUE)
+        if minutes not in SNOOZE_OPTIONS:
+            raise ValueError(f"snooze must be one of {SNOOZE_OPTIONS}")
+        self._log(now, "Snooze", str(minutes), 0, self._screen_min())
+        self.mode = Mode.SNOOZED
+        self.left = float(minutes * self.config.minute)
+        self.last_tick = now
+        return [Effect.HIDE_POPUP]
+
+    def skip(self, now: float) -> list[Effect]:
+        self._require(Mode.DUE, Mode.OVERDUE)
+        self._log(now, "Skip", "", 0, self._screen_min())
+        self._enter_work(now, reset_stretch=False)  # screen time carries on
+        return [Effect.HIDE_POPUP]
