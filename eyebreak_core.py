@@ -675,8 +675,17 @@ def load_settings(path: Path) -> dict:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return settings
-    if isinstance(data, dict):
-        settings.update(data)
+    if not isinstance(data, dict):
+        return settings
+    for key, value in data.items():
+        if key in ("x", "y"):
+            if value is None or (isinstance(value, int) and not isinstance(value, bool)):
+                settings[key] = value
+        elif key == "startup":
+            if isinstance(value, bool):
+                settings[key] = value
+        else:
+            settings[key] = value
     return settings
 
 
@@ -691,7 +700,8 @@ def save_settings(path: Path, settings: dict) -> None:
 def clamp_position(x, y, win_w, win_h, screen_w, screen_h, margin=16):
     """Keep the whole window on screen; None gives the bottom-right default."""
     if x is None or y is None:
-        return (screen_w - win_w - margin, screen_h - win_h - margin - 40)
+        return (max(0, screen_w - win_w - margin),
+                max(0, screen_h - win_h - margin - 40))
     x = max(0, min(int(x), screen_w - win_w))
     y = max(0, min(int(y), screen_h - win_h))
     return (x, y)

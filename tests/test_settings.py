@@ -20,6 +20,19 @@ class SettingsTests(unittest.TestCase):
                 p.write_text(text, encoding="utf-8")
                 self.assertEqual(core.load_settings(p), core.DEFAULT_SETTINGS)
 
+    def test_load_settings_wrong_types(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.json"
+            p.write_text('{"x":"abc","y":5,"startup":"false"}', encoding="utf-8")
+            self.assertEqual(core.load_settings(p),
+                             {"x": None, "y": 5, "startup": True})
+            for text in ('{"x":[1]}', '{"x":12.5}', '{"x":1.5e999}', '{"x":true}'):
+                p.write_text(text, encoding="utf-8")
+                self.assertIsNone(core.load_settings(p)["x"])
+
+    def test_clamp_default_when_window_larger_than_screen(self):
+        self.assertEqual(core.clamp_position(None, None, 2000, 1200, 1920, 1080), (0, 0))
+
     def test_save_and_load_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "s.json"
