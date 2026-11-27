@@ -213,6 +213,7 @@ class App:
         self.popup.attributes("-toolwindow", True)  # no minimize/maximize
         self.popup.protocol("WM_DELETE_WINDOW", lambda: None)
         self.popup_mode = None
+        self.popup_recentre = True  # centre on the next show (see build_popup)
         self.popup_live = {}  # widgets refreshed every tick
         self.pause_dialog = None
         self.pause_entry = None
@@ -486,6 +487,9 @@ class App:
 
     # -- pop-up --------------------------------------------------------
     def build_popup(self) -> None:
+        # A pop-up for a new mode starts centred; later raises keep wherever
+        # the user dragged it.
+        self.popup_recentre = True
         tk, Mode = self.tk, core.Mode
         view = self.engine.view()
         self.popup_mode = view.mode
@@ -551,7 +555,9 @@ class App:
         if self.popup_mode != self.engine.mode:
             self.build_popup()
         self.refresh()
-        self.center(self.popup)
+        if self.popup_recentre:
+            self.popup_recentre = False
+            self.center(self.popup)
         self.popup.deiconify()
         self.popup.attributes("-topmost", True)
         self.popup.lift()
