@@ -1,7 +1,7 @@
 """EyeBreak core logic: no UI, no Windows-only imports."""
 import csv
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 
@@ -188,6 +188,8 @@ class Engine:
         self.pause_minutes: int = 0
         self.pause_started: float = 0.0
         self.pause_screen_min: int = 0
+        self.day: "date | None" = None  # local date of the current work day
+        self.last_activity: float = 0.0
 
     # -- helpers -------------------------------------------------------
     def _screen_min(self) -> int:
@@ -214,7 +216,58 @@ class Engine:
     # -- public API ----------------------------------------------------
     def start_working(self, now: float) -> None:
         """Fresh WORK session with no screen time accumulated; logs nothing."""
+        self.day = datetime.fromtimestamp(now).date()
+        self.last_activity = now
         self._enter_work(now, reset_stretch=True)
+
+    def begin(self, now: float, rows: "list[Row]") -> list[Effect]:
+        """Called once per launch with the existing log (spec 5.4)."""
+        self._log(now, "Start")
+        today = datetime.fromtimestamp(now).date()
+        markers = [(i, r) for i, r in enumerate(rows)
+                   if r.event in ("DayStart", "DayEnd")]
+        last = markers[-1] if markers else None
+        if last and last[1].time.date() == today:
+            if last[1].event == "DayEnd":
+                self.day = today
+                self.last_activity = now
+                self.mode = Mode.DAY_ENDED
+                self.last_tick = now
+                return [Effect.HIDE_POPUP]
+            self.start_working(now)
+            return [Effect.HIDE_POPUP]
+        if last and last[1].event == "DayStart":
+            end = max(r.time for r in rows[last[0]:])
+            self.log.append(Row(end, "DayEnd", "auto", 0, 0))
+        self._log(now, "DayStart")
+        self.start_working(now)
+        return [Effect.HIDE_POPUP]
+
+    def end_day(self, now: float) -> list[Effect]:
+        self._require(Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED,
+                      Mode.BREAK, Mode.PAUSED, Mode.AWAY)
+        if self.mode == Mode.BREAK:
+            self._log(now, "Break", "clicked", now - self.break_started,
+                      self.break_screen_min)
+        elif self.mode == Mode.PAUSED:
+            self._end_pause(now)
+        elif self.mode == Mode.AWAY:
+            self._log(now, "Away", "", max(0, now - self.away_from),
+                      self.away_screen_min)
+        self._log(now, "DayEnd", "manual", 0, self._screen_min())
+        self.mode = Mode.DAY_ENDED
+        self.interrupted = None
+        self.last_tick = now
+        return [Effect.HIDE_POPUP]
+
+    def start_day(self, now: float) -> list[Effect]:
+        self._require(Mode.DAY_ENDED)
+        self._log(now, "DayStart")
+        self.start_working(now)
+        return [Effect.HIDE_POPUP]
+
+    def quit(self, now: float) -> None:
+        self._log(now, "Quit", "", 0, self._screen_min())
 
     def view(self) -> View:
         m = self.mode
@@ -249,8 +302,28 @@ class Engine:
         dt = max(0.0, now - self.last_tick)
         self.last_tick = now
         away_sec = self.config.away_sec
+        active = idle_sec < away_sec and not locked
+        if active and self.day != datetime.fromtimestamp(now).date():
+            effects = [Effect.HIDE_POPUP]
+            if self.mode != Mode.DAY_ENDED:
+                self._log(self.last_activity, "DayEnd", "auto", 0,
+                          self._screen_min())
+            self._log(now, "DayStart")
+            self.start_working(now)
+            return effects
+        if self.mode == Mode.DAY_ENDED:
+            return []
+        if self.mode != Mode.AWAY:
+            self.last_activity = now - idle_sec
         if self.mode in _SCREEN:
             if dt >= away_sec:  # machine slept: the gap was time away
+                if locked or idle_sec >= away_sec:
+                    # Still at the lock screen: one Away row on return.
+                    self.away_from = now - dt
+                    self.away_screen_min = self._screen_min()
+                    self.mode = Mode.AWAY
+                    self.interrupted = None
+                    return [Effect.HIDE_POPUP]
                 self._log(now, "Away", "", dt, self._screen_min())
                 self._enter_work(now, reset_stretch=True)
                 return [Effect.HIDE_POPUP]
@@ -262,7 +335,7 @@ class Engine:
                 return [Effect.HIDE_POPUP]
         elif self.mode == Mode.AWAY:
             if idle_sec < away_sec and not locked:
-                self._log(now, "Away", "", now - self.away_from,
+                self._log(now, "Away", "", max(0, now - self.away_from),
                           self.away_screen_min)
                 self._enter_work(now, reset_stretch=True)
             return []

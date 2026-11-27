@@ -389,6 +389,17 @@ class EnginePauseAwayTest(unittest.TestCase):
         self.assertEqual(self.engine.view().seconds_left, 1200)
         self.assertEqual(self.engine.stretch, 0)
 
+    def test_sleep_then_lockscreen_logs_one_away_row(self):
+        run(self.engine, t(0), t(5), step=60)
+        self.engine.tick(t(125), idle_sec=0, locked=True)  # wake at lock screen
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.assertEqual(self.rows("Away"), [])
+        self.engine.tick(t(130), idle_sec=0, locked=True)
+        self.engine.tick(t(135), idle_sec=0)  # unlock
+        (row,) = self.rows("Away")
+        self.assertEqual(row.seconds, (135 - 5) * 60)
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
     def test_sleep_gap_during_break_runs_countdown(self):
         self.engine.take_break(t(0))
         self.engine.tick(t(120))
@@ -400,6 +411,149 @@ class EnginePauseAwayTest(unittest.TestCase):
         run(self.engine, t(0), t(10), step=60)
         self.engine.tick(t(10) - 3600)
         self.assertEqual(self.engine.view().seconds_left, 600)
+
+
+def dt(day, h, m=0):
+    return datetime(2026, 11, day, h, m)
+
+
+def ts(day, h, m=0):
+    return dt(day, h, m).timestamp()
+
+
+class EngineDayTest(unittest.TestCase):
+    def setUp(self):
+        self.log = FakeLog()
+        self.engine = Engine(Config(), self.log)
+
+    def events(self):
+        return [(r.event, r.detail) for r in self.log.rows]
+
+    def test_first_launch_logs_daystart(self):
+        self.engine.begin(ts(27, 8, 50), [])
+        self.assertEqual(self.events(), [("Start", ""), ("DayStart", "")])
+        self.assertEqual(self.log.rows[1].time, dt(27, 8, 50))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_relaunch_same_day_no_second_daystart(self):
+        rows = [Row(dt(27, 8, 55), "DayStart"), Row(dt(27, 10), "Quit")]
+        self.engine.begin(ts(27, 10, 5), rows)
+        self.assertEqual(self.events(), [("Start", "")])
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_relaunch_after_day_end_stays_ended(self):
+        rows = [Row(dt(27, 9), "DayStart"), Row(dt(27, 18), "DayEnd", "manual")]
+        self.engine.begin(ts(27, 19), rows)
+        self.assertEqual(self.events(), [("Start", "")])
+        self.assertEqual(self.engine.mode, Mode.DAY_ENDED)
+
+    def test_launch_next_day_closes_open_previous_day(self):
+        rows = [Row(dt(26, 9), "DayStart"), Row(dt(26, 17, 40), "Skip")]
+        self.engine.begin(ts(27, 8, 50), rows)
+        self.assertEqual(self.events(), [("Start", ""), ("DayEnd", "auto"),
+                                         ("DayStart", "")])
+        self.assertEqual(self.log.rows[1].time, dt(26, 17, 40))
+        self.assertEqual(self.log.rows[2].time, dt(27, 8, 50))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_launch_next_day_after_closed_day_no_auto_dayend(self):
+        rows = [Row(dt(26, 9), "DayStart"), Row(dt(26, 18), "DayEnd", "manual")]
+        self.engine.begin(ts(27, 8, 50), rows)
+        self.assertEqual(self.events(), [("Start", ""), ("DayStart", "")])
+
+    def test_end_day_manual(self):
+        self.engine.begin(t(0), [])
+        run(self.engine, t(0), t(7), step=60)
+        self.log.rows.clear()
+        effects = self.engine.end_day(t(7))
+        (row,) = self.log.rows
+        self.assertEqual((row.event, row.detail, row.seconds, row.screen_min),
+                         ("DayEnd", "manual", 0, 7))
+        self.assertEqual(self.engine.mode, Mode.DAY_ENDED)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        v = self.engine.view()
+        self.assertEqual((v.color, v.label), ("grey", "Day ended"))
+        self.assertEqual(run(self.engine, t(7), t(67), step=60), [])
+        self.assertEqual(self.engine.tick(t(70), idle_sec=900, locked=True), [])
+        self.assertEqual(len(self.log.rows), 1)
+        with self.assertRaises(ValueError):
+            self.engine.end_day(t(71))
+
+    def test_end_day_during_pause_logs_pause_first(self):
+        self.engine.begin(t(0), [])
+        self.engine.pause(t(1), "Lunch", 30)
+        self.log.rows.clear()
+        self.engine.end_day(t(11))
+        self.assertEqual([r.event for r in self.log.rows], ["Pause", "DayEnd"])
+        self.assertEqual(self.log.rows[0].seconds, 600)
+        self.assertEqual(self.engine.mode, Mode.DAY_ENDED)
+
+    def test_end_day_during_break_and_away(self):
+        self.engine.begin(t(0), [])
+        self.engine.take_break(t(1))
+        self.log.rows.clear()
+        self.engine.end_day(t(4))
+        self.assertEqual([(r.event, r.detail) for r in self.log.rows],
+                         [("Break", "clicked"), ("DayEnd", "manual")])
+        self.engine.start_day(t(5))
+        self.engine.tick(t(6), locked=True)
+        self.log.rows.clear()
+        self.engine.end_day(t(16))
+        self.assertEqual([r.event for r in self.log.rows], ["Away", "DayEnd"])
+        self.assertEqual(self.log.rows[0].seconds, 600)
+
+    def test_start_new_day_same_evening(self):
+        self.engine.begin(t(0), [])
+        self.engine.end_day(t(5))
+        self.log.rows.clear()
+        self.engine.start_day(t(30))
+        self.assertEqual(self.events(), [("DayStart", "")])
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        with self.assertRaises(ValueError):
+            self.engine.start_day(t(31))
+
+    def test_overnight_rollover(self):
+        self.engine.begin(ts(26, 17), [])
+        self.engine.tick(ts(26, 18, 30), idle_sec=0)
+        self.engine.tick(ts(26, 18, 31), idle_sec=0)
+        for h in range(19, 24):
+            self.engine.tick(ts(26, h), idle_sec=(h - 18) * 3600 - 1860)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.log.rows.clear()
+        effects = self.engine.tick(ts(27, 8, 45), idle_sec=0)
+        self.assertEqual(self.events(), [("DayEnd", "auto"), ("DayStart", "")])
+        self.assertEqual(self.log.rows[0].time, dt(26, 18, 31))
+        self.assertEqual(self.log.rows[1].time, dt(27, 8, 45))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertIn(Effect.HIDE_POPUP, effects)
+
+    def test_rollover_waits_for_real_activity(self):
+        self.engine.begin(ts(26, 23, 50), [])
+        self.log.rows.clear()
+        self.engine.tick(ts(26, 23, 55), idle_sec=0)
+        self.engine.tick(ts(27, 0, 1), idle_sec=600)  # idle across midnight
+        self.assertNotIn("DayStart", [r.event for r in self.log.rows])
+        self.engine.tick(ts(27, 0, 2), idle_sec=0, locked=True)
+        self.assertNotIn("DayStart", [r.event for r in self.log.rows])
+
+    def test_rollover_from_day_ended_logs_only_daystart(self):
+        self.engine.begin(ts(26, 9), [])
+        self.engine.end_day(ts(26, 18))
+        self.log.rows.clear()
+        self.engine.tick(ts(27, 8, 45), idle_sec=0)
+        self.assertEqual(self.events(), [("DayStart", "")])
+        self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_quit_logs_quit(self):
+        self.engine.begin(t(0), [])
+        run(self.engine, t(0), t(3), step=60)
+        self.log.rows.clear()
+        self.engine.quit(t(3))
+        (row,) = self.log.rows
+        self.assertEqual((row.event, row.seconds, row.screen_min), ("Quit", 0, 3))
+        self.engine.end_day(t(4))
+        self.engine.quit(t(5))
+        self.assertEqual(self.log.rows[-1].event, "Quit")
 
 
 if __name__ == "__main__":
