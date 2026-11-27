@@ -163,6 +163,10 @@ class Engine:
         self.last_tick: float = 0.0
         self.break_started: float = 0.0
         self.break_screen_min: int = 0  # screen minutes when the break began
+        self.overdue_logged = False  # one Overdue row per stretch
+        self.overdue_next: float = 0.0  # when the next repeat alert is due
+        # (mode, left) of the countdown the overdue alert interrupted
+        self.interrupted: "tuple[Mode, float] | None" = None
 
     # -- helpers -------------------------------------------------------
     def _screen_min(self) -> int:
@@ -182,6 +186,8 @@ class Engine:
         self.left = float(self.config.work_sec)
         if reset_stretch:
             self.stretch = 0.0
+            self.overdue_logged = False
+        self.interrupted = None
         self.last_tick = now
 
     # -- public API ----------------------------------------------------
@@ -199,7 +205,7 @@ class Engine:
         elif m == Mode.DUE:
             label = "Break due"
         elif m == Mode.OVERDUE:
-            label = f"Overdue {int(self.stretch // self.config.minute)}m"
+            label = f"Overdue {self._screen_min()}m"
         elif m == Mode.BREAK:
             label = f"Break {_mmss(self.left)}"
         elif m == Mode.AWAY:
@@ -208,7 +214,13 @@ class Engine:
             label = "Day ended"
         else:  # PAUSED: Task 4 supplies the kind
             label = f"Pause {_mmss(self.left)}"
-        return View(m, left, self._screen_min(), _COLORS[m], label)
+        color = _COLORS[m]
+        if (m in (Mode.WORK, Mode.SNOOZED, Mode.DUE)
+                and self.stretch >= self.config.overdue_sec):
+            color = "red"
+        skip_left = self.interrupted[1] if (
+            m == Mode.OVERDUE and self.interrupted) else None
+        return View(m, left, self._screen_min(), color, label, skip_left)
 
     def tick(self, now: float, idle_sec: float = 0.0,
              locked: bool = False) -> list[Effect]:
@@ -219,9 +231,25 @@ class Engine:
         if self.mode in _COUNTDOWN:
             self.left -= dt
         effects: list[Effect] = []
-        if self.mode in (Mode.WORK, Mode.SNOOZED) and self.left <= 0:
-            self.mode = Mode.DUE
-            effects += [Effect.SHOW_POPUP, Effect.BEEP_NORMAL]
+        overdue = self.stretch >= self.config.overdue_sec
+        if self.mode in (Mode.WORK, Mode.SNOOZED, Mode.DUE):
+            ended = self.mode == Mode.DUE or self.left <= 0
+            if overdue and (ended or not self.overdue_logged):
+                # Fires mid-countdown (remember it) or when a countdown ends.
+                if not ended:
+                    self.interrupted = (self.mode, self.left)
+                if not self.overdue_logged:
+                    self._log(now, "Overdue", "", 0, self._screen_min())
+                    self.overdue_logged = True
+                self.mode = Mode.OVERDUE
+                self.overdue_next = now + self.config.overdue_repeat_sec
+                effects += [Effect.SHOW_POPUP, Effect.BEEP_OVERDUE]
+            elif self.mode != Mode.DUE and self.left <= 0:
+                self.mode = Mode.DUE
+                effects += [Effect.SHOW_POPUP, Effect.BEEP_NORMAL]
+        elif self.mode == Mode.OVERDUE and now >= self.overdue_next:
+            self.overdue_next = now + self.config.overdue_repeat_sec
+            effects += [Effect.BEEP_OVERDUE, Effect.RAISE_POPUP]
         elif self.mode == Mode.BREAK and self.left <= 0:
             self._log(now, "Break", "auto", now - self.break_started,
                       self.break_screen_min)
@@ -236,6 +264,8 @@ class Engine:
         self.mode = Mode.BREAK
         self.left = float(self.config.break_sec)
         self.stretch = 0.0
+        self.overdue_logged = False
+        self.interrupted = None
         self.last_tick = now
         return [Effect.HIDE_POPUP]
 
@@ -259,5 +289,8 @@ class Engine:
     def skip(self, now: float) -> list[Effect]:
         self._require(Mode.DUE, Mode.OVERDUE)
         self._log(now, "Skip", "", 0, self._screen_min())
+        resume = self.interrupted if self.mode == Mode.OVERDUE else None
         self._enter_work(now, reset_stretch=False)  # screen time carries on
+        if resume:
+            self.mode, self.left = resume  # finish the remaining minutes
         return [Effect.HIDE_POPUP]

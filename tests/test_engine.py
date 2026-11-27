@@ -151,5 +151,101 @@ class EngineCycleTest(unittest.TestCase):
             self.engine.take_break(t(0))
 
 
+class EngineOverdueTest(unittest.TestCase):
+    def setUp(self):
+        self.log = FakeLog()
+        self.engine = Engine(Config(), self.log)
+        self.engine.start_working(t(0))
+
+    def to_overdue(self):
+        """20 min work, snooze 5, skip at 25, then overdue fires at 40."""
+        run(self.engine, t(0), t(20), step=5)
+        self.engine.snooze(t(20), 5)
+        run(self.engine, t(20), t(25), step=5)
+        self.assertEqual(self.engine.mode, Mode.DUE)
+        self.engine.skip(t(25))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        return run(self.engine, t(25), t(40), step=5)
+
+    def overdue_rows(self):
+        return [r for r in self.log.rows if r.event == "Overdue"]
+
+    def test_overdue_fires_mid_session(self):
+        effects = self.to_overdue()
+        self.assertEqual(self.engine.mode, Mode.OVERDUE)
+        self.assertEqual(self.engine.stretch, 2400)
+        self.assertIn(Effect.SHOW_POPUP, effects)
+        self.assertIn(Effect.BEEP_OVERDUE, effects)
+        rows = self.overdue_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].screen_min, 40)
+        self.assertEqual(rows[0].seconds, 0)
+        v = self.engine.view()
+        self.assertAlmostEqual(v.skip_left, 300)
+        self.assertEqual(v.color, "red")
+        self.assertEqual(v.label, "Overdue 40m")
+
+    def test_overdue_repeats_every_minute(self):
+        self.to_overdue()
+        effects = run(self.engine, t(40), t(40) + 59)
+        self.assertNotIn(Effect.BEEP_OVERDUE, effects)
+        self.assertNotIn(Effect.RAISE_POPUP, effects)
+        effects = self.engine.tick(t(40) + 60)
+        self.assertIn(Effect.BEEP_OVERDUE, effects)
+        self.assertIn(Effect.RAISE_POPUP, effects)
+        effects = run(self.engine, t(40) + 60, t(40) + 119)
+        self.assertEqual(effects, [])
+        self.assertIn(Effect.BEEP_OVERDUE, self.engine.tick(t(40) + 120))
+
+    def test_overdue_has_no_snooze(self):
+        self.to_overdue()
+        with self.assertRaises(ValueError):
+            self.engine.snooze(t(40), 5)
+
+    def test_skip_while_overdue_finishes_remaining_minutes(self):
+        self.to_overdue()
+        self.log.rows.clear()
+        effects = self.engine.skip(t(40))
+        self.assertEqual([r.event for r in self.log.rows], ["Skip"])
+        self.assertIn(Effect.HIDE_POPUP, effects)
+        v = self.engine.view()
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertAlmostEqual(v.seconds_left, 300)
+        self.assertEqual(v.color, "red")
+        self.assertIsNone(v.skip_left)
+        effects = run(self.engine, t(40), t(45), step=5)
+        self.assertEqual(self.engine.mode, Mode.OVERDUE)
+        self.assertIn(Effect.SHOW_POPUP, effects)
+        self.assertIn(Effect.BEEP_OVERDUE, effects)
+        self.assertEqual([r.event for r in self.log.rows], ["Skip"])
+
+    def test_only_one_overdue_row_per_stretch(self):
+        self.to_overdue()
+        self.engine.skip(t(40))
+        run(self.engine, t(40), t(45), step=5)
+        self.assertEqual(len(self.overdue_rows()), 1)
+
+    def test_overdue_from_open_popup_then_skip_starts_fresh(self):
+        run(self.engine, t(0), t(20), step=5)
+        self.assertEqual(self.engine.mode, Mode.DUE)
+        run(self.engine, t(20), t(40), step=5)
+        self.assertEqual(self.engine.mode, Mode.OVERDUE)
+        self.assertIsNone(self.engine.view().skip_left)
+        self.engine.skip(t(40))
+        self.assertEqual(self.engine.mode, Mode.WORK)
+        self.assertEqual(self.engine.view().seconds_left, 1200)
+
+    def test_break_clears_overdue(self):
+        self.to_overdue()
+        self.engine.take_break(t(40))
+        self.engine.start_next(t(41))
+        self.assertEqual(self.engine.stretch, 0)
+        self.assertEqual(self.engine.view().color, "grey")
+        effects = run(self.engine, t(41), t(61), step=5)
+        self.assertEqual(self.engine.mode, Mode.DUE)
+        self.assertNotIn(Effect.BEEP_OVERDUE, effects)
+        self.assertEqual(len(self.overdue_rows()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
