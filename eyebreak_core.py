@@ -257,8 +257,11 @@ class Engine:
             end = max(r.time for r in rows[last[0]:])
             screen_min = 0
             if last_seen is not None:
-                seen = datetime.fromtimestamp(last_seen)
-                if seen.date() == last[1].time.date() and seen > end:
+                try:
+                    seen = datetime.fromtimestamp(last_seen)
+                except (OverflowError, ValueError, OSError):
+                    seen = None
+                if seen is not None and seen.date() == last[1].time.date() and seen > end:
                     end, screen_min = seen, last_screen_min
             self.log.append(Row(end, "DayEnd", "auto", 0, screen_min))
         self._log(now, "DayStart")
@@ -760,6 +763,9 @@ def save_settings(path: Path, settings: dict) -> None:
     os.replace(tmp, path)
 
 
+MAX_EPOCH = 4102444800  # year 2100: later saved times are junk
+
+
 def load_state(path: Path) -> dict:
     """Saved last_activity (float) and screen_min (int); {} on any problem,
     and any key of the wrong type is left out."""
@@ -771,10 +777,11 @@ def load_state(path: Path) -> dict:
         return {}
     state = {}
     v = data.get("last_activity")
-    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+    if (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v) and 0 < v < MAX_EPOCH):
         state["last_activity"] = float(v)
     v = data.get("screen_min")
-    if isinstance(v, int) and not isinstance(v, bool):
+    if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1440:
         state["screen_min"] = v
     return state
 

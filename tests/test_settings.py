@@ -59,6 +59,16 @@ class SettingsTests(unittest.TestCase):
                 p.write_text(text, encoding="utf-8")
                 self.assertEqual(core.load_state(p), {})
 
+    def test_load_state_out_of_range_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "state.json"
+            for v in ("1e20", "1e12", "-5", "0"):
+                p.write_text('{"last_activity":%s,"screen_min":5}' % v, encoding="utf-8")
+                self.assertEqual(core.load_state(p), {"screen_min": 5})
+            for v in ("-3", "1441"):
+                p.write_text('{"last_activity":1000,"screen_min":%s}' % v, encoding="utf-8")
+                self.assertEqual(core.load_state(p), {"last_activity": 1000.0})
+
     def test_load_state_partial_types(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state.json"

@@ -521,6 +521,14 @@ class EngineDayTest(unittest.TestCase):
         end = self.log.rows[1]
         self.assertEqual((end.time, end.screen_min), (dt(26, 15, 0), 0))
 
+    def test_begin_tolerates_absurd_last_seen(self):
+        for bad in (1e20, 1e12, -5.0):
+            self.log.rows.clear()
+            Engine(Config(), self.log).begin(ts(27, 8, 50), self.open_day_rows(),
+                                             last_seen=bad, last_screen_min=7)
+            end = self.log.rows[1]
+            self.assertEqual((end.time, end.screen_min), (dt(26, 15, 0), 0))
+
     def test_snapshot(self):
         self.engine.begin(t(0), [])
         run(self.engine, t(0), t(5), step=60)
