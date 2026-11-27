@@ -186,6 +186,7 @@ class Engine:
         # (mode, left) of the countdown the overdue alert interrupted
         self.interrupted: "tuple[Mode, float] | None" = None
         self.away_from: float = 0.0
+        self.work_since: float = 0.0  # when the current WORK stretch began
         self.away_screen_min: int = 0
         self.pause_kind: "str | None" = None
         self.pause_minutes: int = 0
@@ -215,6 +216,7 @@ class Engine:
             self.overdue_logged = False
         self.interrupted = None
         self.last_tick = now
+        self.work_since = now
 
     # -- public API ----------------------------------------------------
     def start_working(self, now: float) -> None:
@@ -249,8 +251,11 @@ class Engine:
     def end_day(self, now: float) -> list[Effect]:
         self._require(Mode.WORK, Mode.DUE, Mode.OVERDUE, Mode.SNOOZED,
                       Mode.BREAK, Mode.PAUSED, Mode.AWAY)
+        # An Away row already carries the screen minutes before it.
+        screen_min = 0 if self.mode == Mode.AWAY else self._screen_min()
         self._close_open(now, include_away=True)
-        self._log(now, "DayEnd", "manual", 0, self._screen_min())
+        self._log(now, "DayEnd", "manual", 0, screen_min)
+        self.stretch = 0.0  # counted once; Quit must not log it again
         self.mode = Mode.DAY_ENDED
         self.interrupted = None
         self.last_tick = now
@@ -311,8 +316,22 @@ class Engine:
         away_sec = self.config.away_sec
         active = idle_sec < away_sec and not locked
         fresh = active and self.mode not in (Mode.AWAY, Mode.DAY_ENDED)
-        if fresh and (dt < away_sec or self.mode in (Mode.BREAK, Mode.PAUSED)):
+        if fresh and dt < away_sec:
             self.last_activity = now - idle_sec
+        before = now - dt  # the last tick before a sleep
+        if (dt >= away_sec and self.mode in (Mode.BREAK, Mode.PAUSED)
+                and datetime.fromtimestamp(before).date()
+                != datetime.fromtimestamp(now).date()):
+            # Slept overnight during a break or pause: it ended when the
+            # machine went to sleep, on the previous day.
+            if self.mode == Mode.BREAK:
+                self._log(before, "Break", "auto", before - self.break_started,
+                          self.break_screen_min)
+                self._enter_work(before, reset_stretch=True)
+            else:
+                self._end_pause(before)
+            self.last_tick = now
+            self.last_activity = max(self.last_activity, before)
         if (active and self.day is not None
                 and self.day != datetime.fromtimestamp(now).date()):
             effects = [Effect.HIDE_POPUP]
@@ -340,7 +359,10 @@ class Engine:
                 self._enter_work(now, reset_stretch=True)
                 return [Effect.HIDE_POPUP]
             if idle_sec >= away_sec or locked:
-                self.away_from = now if locked else now - idle_sec
+                # Idle time may date from a click before a break or pause
+                # that has since ended: never back-date into it.
+                self.away_from = now if locked else max(now - idle_sec,
+                                                        self.work_since)
                 self.away_screen_min = self._screen_min()
                 self.mode = Mode.AWAY
                 self.interrupted = None

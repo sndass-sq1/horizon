@@ -1,8 +1,8 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from eyebreak_core import (Config, Effect, Engine, Mode, Row, default_pause_kind,
-                           parse_pause_minutes)
+from eyebreak_core import (Config, Effect, Engine, Mode, Row, day_stats,
+                           default_pause_kind, parse_pause_minutes)
 
 T0 = datetime(2026, 11, 27, 9, 0).timestamp()
 
@@ -407,6 +407,33 @@ class EnginePauseAwayTest(unittest.TestCase):
         self.assertEqual(self.rows("Break")[0].detail, "auto")
         self.assertEqual(self.engine.mode, Mode.WORK)
 
+    def test_away_after_auto_break_does_not_overlap_break(self):
+        run(self.engine, t(0), t(20), step=5)
+        self.engine.take_break(t(20))  # user walks off right after the click
+        now = t(20)
+        while now < t(45):
+            now += 5
+            self.engine.tick(now, idle_sec=now - t(20))
+        self.engine.tick(now + 1, idle_sec=0)  # back after 25 min
+        (brk,) = self.rows("Break")
+        self.assertEqual((brk.detail, brk.seconds), ("auto", 900))
+        (away,) = self.rows("Away")
+        self.assertAlmostEqual(away.seconds, 600, delta=10)
+        self.assertGreaterEqual(away.time - timedelta(seconds=away.seconds),
+                                brk.time)
+
+    def test_away_after_auto_pause_does_not_overlap_pause(self):
+        self.engine.pause(t(0), "Lunch", 60)
+        now = t(0)
+        while now < t(70):
+            now += 5
+            self.engine.tick(now, idle_sec=now - t(0))
+        self.engine.tick(now + 1, idle_sec=0)  # back after 70 min
+        (pause,) = self.rows("Pause")
+        self.assertEqual(pause.seconds, 3600)
+        (away,) = self.rows("Away")
+        self.assertAlmostEqual(away.seconds, 600, delta=10)
+
     def test_clock_going_backwards_is_ignored(self):
         run(self.engine, t(0), t(10), step=60)
         self.engine.tick(t(10) - 3600)
@@ -550,12 +577,60 @@ class EngineDayTest(unittest.TestCase):
         self.engine.begin(ts(26, 23, 40), [])
         self.engine.pause(ts(26, 23, 50), "Meeting", 30)
         self.log.rows.clear()
-        self.engine.tick(ts(27, 0, 5), idle_sec=0)
+        for m in range(51, 60):
+            self.engine.tick(ts(26, 23, m), idle_sec=0)
+        self.engine.tick(ts(27, 0, 0), idle_sec=0)
         self.assertEqual([(r.event, r.detail) for r in self.log.rows],
                          [("Pause", "Meeting 30"), ("DayEnd", "auto"),
                           ("DayStart", "")])
-        self.assertEqual(self.log.rows[0].seconds, 900)
+        self.assertEqual(self.log.rows[0].seconds, 600)
         self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def overnight(self, action, wake_locked):
+        """Work 17:00-17:30, start a break/pause, walk off, lid closed after
+        one more tick, machine wakes the next morning at 09:00."""
+        self.engine.begin(ts(26, 17), [])
+        for m in range(1, 31):
+            self.engine.tick(ts(26, 17, m), idle_sec=0)
+        if action == "break":
+            self.engine.take_break(ts(26, 17, 30))
+        else:
+            self.engine.pause(ts(26, 17, 30), "Meeting", 60)
+        self.engine.tick(ts(26, 17, 31), idle_sec=60)  # last tick before sleep
+        self.log.rows.clear()
+        if wake_locked:
+            self.engine.tick(ts(27, 9), idle_sec=50000, locked=True)
+            self.engine.tick(ts(27, 9) + 30, idle_sec=50000, locked=True)
+            self.engine.tick(ts(27, 9) + 31, idle_sec=0)
+            return dt(27, 9) + timedelta(seconds=31)
+        self.engine.tick(ts(27, 9), idle_sec=0)
+        return dt(27, 9)
+
+    def test_overnight_sleep_during_break_or_pause(self):
+        for action, event, detail in (("break", "Break", "auto"),
+                                      ("pause", "Pause", "Meeting 60")):
+            for wake_locked in (False, True):
+                with self.subTest(action=action, wake_locked=wake_locked):
+                    self.setUp()
+                    woke = self.overnight(action, wake_locked)
+                    rows = [(r.event, r.detail, r.time, r.seconds)
+                            for r in self.log.rows]
+                    self.assertEqual(rows, [
+                        (event, detail, dt(26, 17, 31), 60),
+                        ("DayEnd", "auto", dt(26, 17, 31), 0),
+                        ("DayStart", "", woke, 0)])
+                    self.assertEqual(self.engine.mode, Mode.WORK)
+                    self.assertEqual(self.engine.view().seconds_left, 1200)
+
+    def test_sleep_during_break_same_day_keeps_actual_length(self):
+        self.engine.begin(ts(26, 9), [])
+        self.engine.take_break(ts(26, 9))
+        self.engine.tick(ts(26, 9, 1), idle_sec=60)
+        self.log.rows.clear()
+        self.engine.tick(ts(26, 11), idle_sec=0)  # slept 2 h, same day
+        ((ev, detail, seconds),) = [(r.event, r.detail, r.seconds)
+                                    for r in self.log.rows]
+        self.assertEqual((ev, detail, seconds), ("Break", "auto", 7200))
 
     def test_tick_before_begin_does_not_roll_over(self):
         self.engine.tick(ts(27, 9), idle_sec=0)
@@ -577,6 +652,24 @@ class EngineDayTest(unittest.TestCase):
         self.engine.tick(ts(27, 8, 45), idle_sec=0)
         self.assertEqual(self.events(), [("DayStart", "")])
         self.assertEqual(self.engine.mode, Mode.WORK)
+
+    def test_end_day_then_quit_counts_screen_minutes_once(self):
+        self.engine.begin(t(0), [])
+        run(self.engine, t(0), t(10), step=60)
+        self.engine.end_day(t(10))
+        self.engine.quit(t(11))
+        self.assertEqual(self.log.rows[-1].screen_min, 0)
+        self.assertEqual(day_stats(self.log.rows, dt(27, 9).date()).screen_min, 10)
+
+    def test_end_day_from_away_counts_screen_minutes_once(self):
+        self.engine.begin(t(0), [])
+        run(self.engine, t(0), t(5), step=60)
+        self.engine.tick(t(5) + 1, locked=True)
+        self.engine.end_day(t(15))
+        self.engine.quit(t(16))
+        self.assertEqual([(r.event, r.screen_min) for r in self.log.rows[-3:]],
+                         [("Away", 5), ("DayEnd", 0), ("Quit", 0)])
+        self.assertEqual(day_stats(self.log.rows, dt(27, 9).date()).screen_min, 5)
 
     def test_quit_logs_quit(self):
         self.engine.begin(t(0), [])
