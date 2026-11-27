@@ -1,7 +1,8 @@
 """EyeBreak core logic: no UI, no Windows-only imports."""
 import csv
+import html
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from enum import Enum
 from pathlib import Path
 
@@ -451,3 +452,211 @@ class Engine:
         self._log(now, "Pause", f"{self.pause_kind} {self.pause_minutes}",
                   max(0, now - self.pause_started), self.pause_screen_min)
         self._enter_work(now, reset_stretch=True)
+
+
+# ---------------------------------------------------------------- statistics
+
+COLOR_HEX = {"grey": "#ebedf0", "light_green": "#9be9a8", "dark_green": "#30a14e",
+             "light_red": "#ffb3b3", "dark_red": "#d73a49"}
+COLOR_WORDS = {"grey": "no data (grey)", "dark_green": "dark green (great)",
+               "light_green": "light green (good)", "light_red": "light red (could be better)",
+               "dark_red": "dark red (many skipped breaks)"}
+GREEN_COLORS = ("dark_green", "light_green")
+
+
+@dataclass
+class DayStats:
+    breaks: int = 0
+    skips: int = 0
+    snoozes: int = 0
+    overdue: int = 0
+    away_min: int = 0
+    paused_min: int = 0
+    screen_min: int = 0
+    longest_min: int = 0
+    start: "time | None" = None
+    end: "time | None" = None
+    rate: "float | None" = None
+    color: str = "grey"
+
+
+def day_color(rate: "float | None") -> str:
+    if rate is None:
+        return "grey"
+    if rate >= GREEN_DARK:
+        return "dark_green"
+    if rate >= GREEN_LIGHT:
+        return "light_green"
+    if rate >= RED_LIGHT:
+        return "light_red"
+    return "dark_red"
+
+
+def _stats_for_day_rows(day_rows: list, live_screen_min: int = 0) -> DayStats:
+    s = DayStats(longest_min=live_screen_min)
+    paused_sec = away_sec = 0
+    for r in day_rows:
+        ev = r.event
+        if ev == "Break":
+            s.breaks += 1
+        elif ev == "Skip":
+            s.skips += 1
+        elif ev == "Snooze":
+            s.snoozes += 1
+        elif ev == "Overdue":
+            s.overdue += 1
+        elif ev == "DayStart" and s.start is None:
+            s.start = r.time.time()
+        elif ev == "DayEnd":
+            s.end = r.time.time()
+        if ev == "Pause":
+            paused_sec += r.seconds
+        elif ev == "Away":
+            away_sec += r.seconds
+        if ev in ("Break", "Pause", "Away", "DayEnd", "Quit"):
+            s.screen_min += r.screen_min
+        s.longest_min = max(s.longest_min, r.screen_min)
+    s.paused_min = paused_sec // 60
+    s.away_min = away_sec // 60
+    total = s.breaks + s.skips
+    s.rate = s.breaks / total if total else None
+    s.color = day_color(s.rate)
+    return s
+
+
+def day_stats(rows: list, day: date, live_screen_min: int = 0) -> DayStats:
+    return _stats_for_day_rows([r for r in rows if r.time.date() == day],
+                               live_screen_min)
+
+
+def _group_by_day(rows: list) -> dict:
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r.time.date(), []).append(r)
+    return by_day
+
+
+def _streaks_from_colors(colors: list) -> tuple:
+    """colors: day colors in date order; grey days are ignored entirely."""
+    best = run = 0
+    for c in colors:
+        if c == "grey":
+            continue
+        run = run + 1 if c in GREEN_COLORS else 0
+        best = max(best, run)
+    return run, best
+
+
+def streaks(rows: list, today: date) -> tuple:
+    """Return (current, best) green-day streaks; grey days neither break nor
+    extend a streak, red days break it."""
+    by_day = _group_by_day(rows)
+    colors = [_stats_for_day_rows(by_day[d]).color
+              for d in sorted(by_day) if d <= today]
+    return _streaks_from_colors(colors)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _counts_text(s: DayStats) -> str:
+    return (f"{_plural(s.breaks, 'break')}, {_plural(s.skips, 'skip')}, "
+            f"{_plural(s.snoozes, 'snooze')}, {s.overdue} overdue")
+
+
+def format_summary(stats: DayStats) -> str:
+    start = stats.start.strftime("%H:%M") if stats.start else "unknown"
+    end = stats.end.strftime("%H:%M") if stats.end else "still going"
+    return "\n".join([
+        f"Started at: {start}",
+        f"Ended at: {end}",
+        f"Breaks: {_plural(stats.breaks, 'break')}",
+        f"Skipped: {_plural(stats.skips, 'skip')}",
+        f"Snoozed: {_plural(stats.snoozes, 'snooze')}",
+        f"Overdue alerts: {stats.overdue}",
+        f"Away from the computer: {stats.away_min} min",
+        f"Paused: {stats.paused_min} min",
+        f"Longest stretch without a break: {stats.longest_min} min",
+        f"Today: {COLOR_WORDS[stats.color]}",
+    ])
+
+
+def _day_title(day: date, s: DayStats) -> str:
+    start = s.start.strftime("%H:%M") if s.start else ""
+    end = s.end.strftime("%H:%M") if s.end else ""
+    return (f"{day.isoformat()} \u00b7 {start}\u2013{end} \u00b7 {_counts_text(s)} "
+            f"\u00b7 {s.screen_min} min on screen")
+
+
+def build_dashboard(rows: list, today: date) -> str:
+    by_day = _group_by_day(rows)
+    first = today - timedelta(days=today.weekday() + 52 * 7)
+    n_days = (today - first).days + 1
+    cells, labels = [], []
+    totals = DayStats()
+    colors = []
+    last_month = None
+    for i in range(n_days):
+        day = first + timedelta(days=i)
+        s = _stats_for_day_rows(by_day.get(day, []))
+        colors.append(s.color)
+        for f in ("breaks", "skips", "snoozes", "overdue"):
+            setattr(totals, f, getattr(totals, f) + getattr(s, f))
+        totals.screen_min += s.screen_min
+        if day.weekday() == 0 and day.month != last_month:
+            labels.append(f'<span style="grid-column:{i // 7 + 1}">'
+                          f'{day.strftime("%b")}</span>')
+            last_month = day.month
+        title = html.escape(_day_title(day, s), quote=True)
+        cells.append(f'<div class="day c-{s.color}" title="{title}"></div>')
+    cur, best = _streaks_from_colors(colors)
+    legend = "".join(f'<div class="sw c-{c}"></div>'
+                     for c in ("grey", "dark_red", "light_red", "light_green", "dark_green"))
+    css_colors = "\n".join(f".c-{k}{{background:{v}}}" for k, v in COLOR_HEX.items())
+    total_rate = (f"{100 * totals.breaks // (totals.breaks + totals.skips)}%"
+                  if totals.breaks + totals.skips else "n/a")
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>EyeBreak dashboard</title>
+<style>
+body{{background:#fff;color:#24292f;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:24px;font-size:14px}}
+h1{{font-size:20px;margin:0 0 16px}}
+.card{{border:1px solid #d0d7de;border-radius:6px;padding:16px;display:inline-block;max-width:100%;overflow-x:auto}}
+.wrap{{display:grid;grid-template-columns:30px auto;column-gap:4px}}
+.months{{display:grid;grid-template-columns:repeat(53,12px);column-gap:3px;font-size:11px;height:16px;color:#57606a}}
+.rows{{display:grid;grid-template-rows:repeat(7,12px);row-gap:3px;font-size:10px;color:#57606a;line-height:12px}}
+.grid{{display:grid;grid-template-rows:repeat(7,12px);grid-auto-flow:column;grid-auto-columns:12px;gap:3px}}
+.day,.sw{{width:12px;height:12px;border-radius:2px}}
+{css_colors}
+.legend{{display:flex;align-items:center;gap:3px;margin-top:12px;font-size:11px;color:#57606a;justify-content:flex-end}}
+.legend span{{margin:0 4px}}
+.stats{{margin-top:16px;display:flex;flex-wrap:wrap;gap:24px}}
+.stats div b{{display:block;font-size:20px}}
+</style></head><body>
+<h1>EyeBreak dashboard</h1>
+<div class="card">
+<div class="wrap">
+<div></div><div class="months">{"".join(labels)}</div>
+<div class="rows"><span style="grid-row:1">Mon</span><span style="grid-row:3">Wed</span><span style="grid-row:5">Fri</span></div>
+<div class="grid">{"".join(cells)}</div>
+</div>
+<div class="legend"><span>Skipped</span>{legend}<span>Took breaks</span></div>
+</div>
+<div class="stats">
+<div><b>{totals.breaks}</b>breaks taken</div>
+<div><b>{totals.skips}</b>skipped</div>
+<div><b>{totals.snoozes}</b>snoozed</div>
+<div><b>{totals.overdue}</b>overdue alerts</div>
+<div><b>{total_rate}</b>break rate</div>
+<div><b>{cur}</b>current streak (days)</div>
+<div><b>{best}</b>best streak (days)</div>
+</div>
+</body></html>
+"""
+
+
+def write_dashboard(path: Path, rows: list, today: date) -> Path:
+    path = Path(path)
+    path.write_text(build_dashboard(rows, today), encoding="utf-8")
+    return path
