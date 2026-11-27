@@ -83,15 +83,21 @@ class CsvLog:
 
     def read_all(self) -> list[Row]:
         try:
-            with open(self.path, newline="", encoding="utf-8") as f:
-                lines = list(csv.reader(f))
+            with open(self.path, newline="", encoding="utf-8",
+                      errors="replace") as f:
+                reader = csv.reader(f)
+                next(reader, None)  # header
+                rows = []
+                while True:
+                    try:
+                        cols = next(reader)
+                        rows.append(Row(datetime.strptime(cols[0], TIME_FMT),
+                                        cols[1], cols[2], int(cols[3]),
+                                        int(cols[4])))
+                    except StopIteration:
+                        break
+                    except (ValueError, IndexError, csv.Error):
+                        continue
+                return rows
         except OSError:
             return []
-        rows = []
-        for cols in lines[1:]:
-            try:
-                rows.append(Row(datetime.strptime(cols[0], TIME_FMT), cols[1],
-                                cols[2], int(cols[3]), int(cols[4])))
-            except (ValueError, IndexError):
-                continue
-        return rows

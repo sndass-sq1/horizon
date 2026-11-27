@@ -65,6 +65,17 @@ class CsvLogTests(unittest.TestCase):
         )
         self.assertEqual(self.log.read_all(), [row(5)])
 
+    def test_read_survives_undecodable_bytes(self):
+        self.path.write_bytes(
+            (HEADER_LINE + "\n2026-11-27 09:00:05,Snooze,5,0,20\n").encode()
+            + b"2026-11-27 10:00:00,Break,\xff\xfe,1,2\n"
+            + b"2026-11-27 10:01:00,Br\x00eak,x,1,2\n"
+            + b"\xff\xfe garbage\n"
+            + "2026-11-27 11:00:00,Break,ok,1,2\n".encode())
+        got = self.log.read_all()
+        self.assertEqual(got[0], row(5))
+        self.assertEqual(got[-1].detail, "ok")
+
     def test_read_missing_file_is_empty(self):
         self.assertEqual(self.log.read_all(), [])
 
