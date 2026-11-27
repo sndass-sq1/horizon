@@ -183,6 +183,7 @@ class App:
         self.popup_mode = None
         self.popup_live = {}  # widgets refreshed every tick
         self.pause_dialog = None
+        self.pause_entry = None
         self.summary = None
 
     # -- startup / exit ------------------------------------------------
@@ -196,9 +197,15 @@ class App:
         self.root.mainloop()
 
     def quit(self) -> None:
-        self.engine.quit(time.time())
-        self.sock.close()
-        self.root.destroy()
+        # The window must close even if logging the Quit row fails; an
+        # exception still reaches report_callback_exception and is logged.
+        try:
+            self.engine.quit(time.time())
+        finally:
+            try:
+                self.sock.close()
+            finally:
+                self.root.destroy()
 
     def on_callback_error(self, exc, value, tb) -> None:
         write_error(self.data_dir,
@@ -438,9 +445,12 @@ class App:
         self.popup.deiconify()
         self.popup.attributes("-topmost", True)
         self.popup.lift()
-        self.popup.focus_force()
         if self.pause_dialog is not None and self.pause_dialog.winfo_exists():
-            self.pause_dialog.lift()  # keep the open dialog above the pop-up
+            # Keep the open dialog above the pop-up, with its Entry focused.
+            self.pause_dialog.lift()
+            self.pause_entry.focus_force()
+        else:
+            self.popup.focus_force()
 
     def center(self, win) -> None:
         win.update_idletasks()
@@ -469,7 +479,7 @@ class App:
                            font=(FONT, 10)).grid(row=1, column=col, sticky="w")
         tk.Label(body, text="For", font=(FONT, 10)).grid(row=2, column=0,
                                                           sticky="w", pady=6)
-        entry = tk.Entry(body, width=6, font=(FONT, 10))
+        entry = self.pause_entry = tk.Entry(body, width=6, font=(FONT, 10))
         entry.grid(row=2, column=1, sticky="w")
         tk.Label(body, text="minutes", font=(FONT, 10)).grid(row=2, column=2,
                                                               sticky="w")
@@ -501,6 +511,18 @@ class App:
         entry.focus_force()
 
 
+def show_fatal(error: Exception) -> None:
+    """pythonw has no console: tell the user the app did not start. A
+    native message box is used (MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST)
+    because a Tk one opens behind other windows and needs Tk to work."""
+    try:
+        ctypes.windll.user32.MessageBoxW(
+            None, f"EyeBreak could not start: {error}.\n\n"
+            "Details in eyebreak-error.log.", "EyeBreak", 0x10 | 0x10000 | 0x40000)
+    except Exception:
+        pass  # already logged; there is no other way to report it
+
+
 def parse_args(argv):
     p = argparse.ArgumentParser(description="EyeBreak 20-20-20 reminder")
     p.add_argument("--fast", action="store_true",
@@ -521,8 +543,9 @@ def main() -> None:
         if sock is None:
             return  # the running copy brings its window forward
         App(args.fast, data_dir, sock).run()
-    except Exception:
+    except Exception as e:
         write_error(data_dir, traceback.format_exc())
+        show_fatal(e)
         sys.exit(1)
 
 
