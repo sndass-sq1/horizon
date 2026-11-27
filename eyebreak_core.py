@@ -589,12 +589,23 @@ def _counts_text(s: DayStats) -> str:
             f"{_plural(s.snoozes, 'snooze')}, {s.overdue} overdue")
 
 
+def _workday_length(s: DayStats) -> "str | None":
+    """'H h MM min' from start to end, or None when either is unknown."""
+    if s.start is None or s.end is None:
+        return None
+    minutes = max(0, (s.end.hour * 60 + s.end.minute)
+                  - (s.start.hour * 60 + s.start.minute))
+    return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
 def format_summary(stats: DayStats) -> str:
     start = stats.start.strftime("%H:%M") if stats.start else "unknown"
     end = stats.end.strftime("%H:%M") if stats.end else "still going"
+    length = _workday_length(stats)
     return "\n".join([
         f"Started at: {start}",
         f"Ended at: {end}",
+        *([f"Workday: {length}"] if length else []),
         f"Breaks: {_plural(stats.breaks, 'break')}",
         f"Skipped: {_plural(stats.skips, 'skip')}",
         f"Snoozed: {_plural(stats.snoozes, 'snooze')}",
@@ -609,6 +620,9 @@ def format_summary(stats: DayStats) -> str:
 def _day_title(day: date, s: DayStats) -> str:
     start = s.start.strftime("%H:%M") if s.start else ""
     end = s.end.strftime("%H:%M") if s.end else ""
+    length = _workday_length(s)
+    if length:
+        end += f" ({length})"
     return (f"{day.isoformat()} \u00b7 {start}\u2013{end} \u00b7 {_counts_text(s)} "
             f"\u00b7 {s.screen_min} min on screen")
 

@@ -115,6 +115,18 @@ class StatsTest(unittest.TestCase):
         self.assertIn("2 breaks", text)
         self.assertIn("\nSkipped: 1 skip\n", text)
         self.assertIn("still going", text)
+        self.assertNotIn("Workday:", text)
+
+    def test_workday_length_in_summary_and_tooltip(self):
+        rows = [Row(at(D, 8, 52), "DayStart"),
+                Row(at(D, 10), "Break", "clicked", 300, 20),
+                Row(at(D, 18, 10), "DayEnd", "manual", 0, 5)]
+        text = format_summary(day_stats(rows, D))
+        self.assertIn("\nWorkday: 9 h 18 min\n", text)
+        html = build_dashboard(rows, D)
+        self.assertIn("08:52\u201318:10 (9 h 18 min)", html)
+        rows[-1] = Row(at(D, 9, 0), "DayEnd", "manual", 0, 5)
+        self.assertIn("Workday: 0 h 08 min", format_summary(day_stats(rows, D)))
 
 
 if __name__ == "__main__":
