@@ -86,9 +86,19 @@ class StatsTest(unittest.TestCase):
         self.assertIn('class="day c-light_red" title="2026-11-27 · 08:52–', html)
         self.assertIn("1 break, 1 skip", html)
 
-    def test_dashboard_with_bad_and_empty_log(self):
+    def test_dashboard_with_empty_log(self):
         html = build_dashboard([], D)
         self.assertEqual(html.count('class="day c-grey"'), 52 * 7 + 5)
+
+    def test_dashboard_streaks_match_streaks_over_long_history(self):
+        rows = []
+        for n in range(0, 500):
+            rows += green_day(D - timedelta(days=n))
+        cur, best = streaks(rows, D)
+        self.assertEqual((cur, best), (500, 500))
+        html = build_dashboard(rows, D)
+        self.assertIn("<b>500</b>current streak", html)
+        self.assertIn("<b>500</b>best streak", html)
 
     def test_write_dashboard(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -103,7 +113,7 @@ class StatsTest(unittest.TestCase):
         text = format_summary(day_stats(rows, D))
         self.assertIn("08:52", text)
         self.assertIn("2 breaks", text)
-        self.assertIn("1 skip", text)
+        self.assertIn("\nSkipped: 1 skip\n", text)
         self.assertIn("still going", text)
 
 

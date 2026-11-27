@@ -595,22 +595,19 @@ def build_dashboard(rows: list, today: date) -> str:
     n_days = (today - first).days + 1
     cells, labels = [], []
     totals = DayStats()
-    colors = []
     last_month = None
     for i in range(n_days):
         day = first + timedelta(days=i)
         s = _stats_for_day_rows(by_day.get(day, []))
-        colors.append(s.color)
         for f in ("breaks", "skips", "snoozes", "overdue"):
             setattr(totals, f, getattr(totals, f) + getattr(s, f))
-        totals.screen_min += s.screen_min
         if day.weekday() == 0 and day.month != last_month:
             labels.append(f'<span style="grid-column:{i // 7 + 1}">'
                           f'{day.strftime("%b")}</span>')
             last_month = day.month
         title = html.escape(_day_title(day, s), quote=True)
         cells.append(f'<div class="day c-{s.color}" title="{title}"></div>')
-    cur, best = _streaks_from_colors(colors)
+    cur, best = streaks(rows, today)
     legend = "".join(f'<div class="sw c-{c}"></div>'
                      for c in ("grey", "dark_red", "light_red", "light_green", "dark_green"))
     css_colors = "\n".join(f".c-{k}{{background:{v}}}" for k, v in COLOR_HEX.items())
@@ -618,6 +615,7 @@ def build_dashboard(rows: list, today: date) -> str:
                   if totals.breaks + totals.skips else "n/a")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EyeBreak dashboard</title>
 <style>
 body{{background:#fff;color:#24292f;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:24px;font-size:14px}}
