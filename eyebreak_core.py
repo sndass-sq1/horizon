@@ -370,6 +370,11 @@ class Engine:
                 # that has since ended: never back-date into it.
                 self.away_from = now if locked else max(now - idle_sec,
                                                         self.work_since)
+                if not locked:
+                    # The idle wait was not screen time: count this tick,
+                    # then take the idle portion back off.
+                    self.stretch = max(0.0, self.stretch + dt
+                                       - (now - self.away_from))
                 self.away_screen_min = self._screen_min()
                 self.mode = Mode.AWAY
                 self.interrupted = None

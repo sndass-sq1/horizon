@@ -336,16 +336,27 @@ class EnginePauseAwayTest(unittest.TestCase):
         self.assertEqual(default_pause_kind(d(14, 59)), "Lunch")
         self.assertEqual(default_pause_kind(d(15, 0)), "Meeting")
 
+    def test_idle_threshold_is_not_screen_time(self):
+        # 12 min active, then no input until idle hits 5 min at minute 17.
+        run(self.engine, t(0), t(12))
+        for s in range(1, 301):
+            self.engine.tick(t(12) + s, idle_sec=s)
+        self.assertEqual(self.engine.mode, Mode.AWAY)
+        self.assertEqual(self.engine.away_screen_min, 12)
+        self.engine.tick(t(20), idle_sec=0)
+        (row,) = self.rows("Away")
+        self.assertEqual(row.screen_min, 12)
+
     def test_idle_5_min_goes_away_then_back(self):
-        run(self.engine, t(0), t(12), step=60)
-        effects = self.engine.tick(t(12), idle_sec=300)
+        run(self.engine, t(0), t(17), step=60)
+        effects = self.engine.tick(t(17), idle_sec=300)
         self.assertEqual(self.engine.mode, Mode.AWAY)
         self.assertIn(Effect.HIDE_POPUP, effects)
-        self.engine.tick(t(17), idle_sec=300)  # still away
+        self.engine.tick(t(18), idle_sec=360)  # still away
         self.assertEqual(self.engine.mode, Mode.AWAY)
         self.engine.tick(t(22), idle_sec=0)
         (row,) = self.rows("Away")
-        self.assertEqual((row.seconds, row.screen_min), (900, 12))
+        self.assertEqual((row.seconds, row.screen_min), (600, 12))
         self.assertEqual(self.engine.mode, Mode.WORK)
         self.assertEqual(self.engine.view().seconds_left, 1200)
         self.assertEqual(self.engine.stretch, 0)
