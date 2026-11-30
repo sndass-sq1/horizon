@@ -1,7 +1,7 @@
 # EyeBreak in the browser (design)
 
 Date: 2026-11-30
-Status: draft, waiting for the user's approval
+Status: approved by the user on 2026-11-30
 Builds on: `2026-11-27-eyebreak-design.md` (the "original design")
 
 ## 1. Why this exists
@@ -89,8 +89,13 @@ Same as the original design §5 unless stated. Changes:
   floating window switches to the pop-up (Take break, Snooze 3, Snooze 5,
   Skip, Pause…), a Windows notification appears with the main actions as
   buttons and stays until clicked, and the beeps play (Web Audio, same
-  patterns as before). The overdue red pop-up repeats its sound every
-  minute, as before.
+  patterns as before).
+- **Beeps keep going until the user responds** *(user's decision,
+  2026-11-30)*. The normal prompt's 2 beeps repeat every 10 seconds, and
+  the overdue prompt's 5 stronger beeps repeat every 10 seconds, until a
+  button is clicked or the user goes Away. This replaces the original
+  once-a-minute overdue repeat. *(The 10-second interval is my call; it's
+  a constant, `NAG_REPEAT_SEC`.)*
 - **Away.** Idle Detection reports "idle" after 5 minutes without input
   and "locked" when the screen locks, matching original §5.5. A gap of 5
   minutes or more between ticks counts as sleep. If the permission is
