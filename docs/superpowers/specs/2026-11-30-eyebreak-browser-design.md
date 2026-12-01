@@ -7,8 +7,8 @@ Builds on: `2026-11-27-eyebreak-design.md` (the "original design")
 **Renamed to Horizon on 2026-12-01** *(user's decision: the name should
 say what to do, look at the horizon, without saying what the app is)*. The
 repo and URL became `sndass-sq1/horizon` and
-`https://sndass-sq1.github.io/horizon/`, and the eye icon became a
-sunset over a horizon. Internal storage keys keep "eyebreak" so logs
+`https://sndass-sq1.github.io/horizon/`. A sunset icon was tried and
+dropped: the user prefers the eye icon, which stays. Internal storage keys keep "eyebreak" so logs
 carry over.
 
 ## 1. Why this exists

@@ -1,5 +1,5 @@
 // Horizon service worker: offline loading and notification buttons.
-const CACHE = "horizon-v3";
+const CACHE = "horizon-v4";
 const FILES = ["./", "index.html", "style.css", "app.js", "core.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
