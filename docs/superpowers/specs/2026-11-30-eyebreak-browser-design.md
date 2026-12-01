@@ -4,6 +4,13 @@ Date: 2026-11-30
 Status: approved by the user on 2026-11-30
 Builds on: `2026-11-27-eyebreak-design.md` (the "original design")
 
+**Renamed to Horizon on 2026-12-01** *(user's decision: the name should
+say what to do, look at the horizon, without saying what the app is)*. The
+repo and URL became `sndass-sq1/horizon` and
+`https://sndass-sq1.github.io/horizon/`, and the eye icon became a
+sunset over a horizon. Internal storage keys keep "eyebreak" so logs
+carry over.
+
 ## 1. Why this exists
 
 The Python app from the original design works, but every launch raises a
@@ -63,7 +70,7 @@ entry removed on 2026-11-30.
 
 ## 5. Hosting (user's decisions)
 
-- Public repo `eyebreak` on the **sndass-sq1** GitHub account, served by
+- Public repo `eyebreak` (now `horizon`) on the **sndass-sq1** GitHub account, served by
   GitHub Pages at `https://sndass-sq1.github.io/eyebreak/`.
 - Once it's live and checked working, a copy of the repo goes to the
   **system-sudo** account. *(My call: a plain copy of the repo, without

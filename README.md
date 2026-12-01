@@ -1,11 +1,12 @@
-# EyeBreak
+# Horizon
 
-A 20-20-20 eye break reminder that keeps the cycle running by itself.
+A gentle reminder to look up from the screen: a 20-20-20 eye break
+reminder that keeps the cycle running by itself.
 Every 20 minutes of screen time it asks you to look away, keeps beeping
 until you answer, steps aside for meetings and lunch, logs what happened
 and shows your history as a GitHub-style grid.
 
-**Open it:** https://sndass-sq1.github.io/eyebreak/
+**Open it:** https://sndass-sq1.github.io/horizon/
 
 It runs entirely in your browser (Edge or Chrome). Nothing is installed on
 the computer and nothing is sent anywhere: the log stays in your browser.
@@ -30,12 +31,12 @@ being away: a fresh 20 minutes starts when you're back.
 
 1. In Edge, click **App available** in the address bar (or
    **⋯ → Apps → Install this site as an app**).
-2. Open `edge://apps`, find EyeBreak, open its details and turn on
+2. Open `edge://apps`, find Horizon, open its details and turn on
    **Start on device login**.
 
 ## Your data
 
-- **Export CSV** downloads the log (`Time, Event, Detail, Seconds,
+- **Export CSV** downloads the log as `horizon-log.csv` (`Time, Event, Detail, Seconds,
   ScreenMinutesBefore`). Export it now and then: clearing the browser's
   site data deletes the log.
 - **Import CSV** merges a log in, skipping rows that are already there.
@@ -44,7 +45,7 @@ being away: a fresh 20 minutes starts when you're back.
 ## Testing
 
 - `?fast` makes every "minute" one second, with a separate log:
-  https://sndass-sq1.github.io/eyebreak/?fast
+  https://sndass-sq1.github.io/horizon/?fast
 - `node --test` runs the unit tests for `core.js`.
 - `tests/diff_engine.py` and `tests/diff_driver.mjs` check that `core.js`
   behaves exactly like the Python engine on random scripts:
@@ -59,9 +60,10 @@ being away: a fresh 20 minutes starts when you're back.
 | `sw.js`, `manifest.webmanifest`, `icon*` | Offline loading, notification buttons, installing as an app |
 | `eyebreak.pyw`, `eyebreak_core.py`, `tests/test_*.py` | The retired Python app (see below) |
 
-## The retired Python app
+## Earlier name and the retired Python app
 
-The first version was a Python/tkinter app. It worked, but each launch set
+Horizon was called EyeBreak until 2026-12-01; the storage keys inside
+the page still use that name so older logs carry over. The first version was a Python/tkinter app. It worked, but each launch set
 off a CrowdStrike alert on a work laptop, because a per-user Python install
 lives in AppData. It's kept for reference; `core.js` is a port of
 `eyebreak_core.py`. Design notes are in `docs/superpowers/specs/`.

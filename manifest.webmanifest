@@ -1,13 +1,13 @@
 {
-  "name": "EyeBreak",
-  "short_name": "EyeBreak",
-  "description": "A 20-20-20 eye break reminder that keeps the cycle running by itself.",
+  "name": "Horizon",
+  "short_name": "Horizon",
+  "description": "A gentle reminder to look up from the screen, now and then.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f8fa",
-  "theme_color": "#24292f",
+  "theme_color": "#1d4e89",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },

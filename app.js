@@ -1,4 +1,4 @@
-// EyeBreak page: runs core.js's engine every second and handles storage,
+// Horizon page: runs core.js's engine every second and handles storage,
 // the floating window, notifications, sound and idle detection.
 import { Config, Engine, Mode, Effect, dateOf, fmtTime, parsePauseMinutes,
   defaultPauseKind, dayStats, summaryLines, dashboardModel, toCsv, parseCsv,
@@ -6,6 +6,8 @@ import { Config, Engine, Mode, Effect, dateOf, fmtTime, parsePauseMinutes,
 
 const FAST = new URLSearchParams(location.search).has("fast");
 const config = FAST ? Config.fast() : new Config();
+// Storage, lock and notification names keep the app's first name, "eyebreak",
+// so logs saved before the rename carry over.
 const KEY = FAST ? "eyebreak-fast." : "eyebreak.";
 const TICK_MS = 1000;
 const IDLE_THRESHOLD_MS = 60000; // the smallest IdleDetector allows
@@ -149,7 +151,7 @@ async function openFloat() {
   link.rel = "stylesheet";
   link.href = new URL("style.css", location.href).href;
   pip.document.head.append(link);
-  pip.document.title = "EyeBreak";
+  pip.document.title = "Horizon";
   pip.document.body.className = "pip";
   pip.document.body.innerHTML = `<section class="card c-grey"><div class="title"></div>
     <div class="timer"></div><div class="subtitle"></div><div class="actions"></div></section>`;
@@ -226,11 +228,11 @@ function cardContent(v) {
       buttons: [["Break now", "takeBreak"], ["Pause: meeting / lunch…", "pause"]] };
     case Mode.SNOOZED: return { title: "Snoozed", timer: time, subtitle: "The reminder comes back when this runs out",
       buttons: [["Take break", "takeBreak"], ["Pause: meeting / lunch…", "pause"]] };
-    case Mode.DUE: return { title: "Time for an eye break", timer: "👁",
+    case Mode.DUE: return { title: "Time for an eye break", timer: "🌅",
       subtitle: `You've been on screen for ${v.screenMin} min`,
       buttons: [["Take break", "takeBreak", "primary"], ...SNOOZE_OPTIONS.map((m) => [`Snooze ${m} min`, `snooze${m}`]),
         ["Skip, start next session", "skip"], ["Pause: meeting / lunch…", "pause"]] };
-    case Mode.OVERDUE: return { title: `No break for ${v.screenMin} min. Look away now!`, timer: "👁",
+    case Mode.OVERDUE: return { title: `No break for ${v.screenMin} min. Look away now!`, timer: "🌅",
       subtitle: "",
       buttons: [["Take break", "takeBreak", "danger"],
         [v.skipLeft === null ? "Skip, start next session" : `Skip, finish this session (${mmss(v.skipLeft)})`, "skip"],
@@ -406,7 +408,7 @@ function render() {
   const c = cardContent(v);
   fillCard(document, v, c);
   if (pip) fillCard(pip.document, v, c);
-  document.title = `${v.label} · EyeBreak`;
+  document.title = `${v.label} · Horizon`;
   renderMenu();
   renderStatus();
   if (!$("summary-panel").hidden) renderSummary();
@@ -446,7 +448,7 @@ function exportCsv() {
   const blob = new Blob([toCsv(rows)], { type: "text/csv" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "eye-breaks-log.csv";
+  a.download = "horizon-log.csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
