@@ -132,12 +132,19 @@ async function idleAllowedWithoutClick() {
 // ------------------------------------------------------- floating window
 
 let pip = null;
+let pipError = ""; // why the floating window last failed to open
 async function openFloat() {
   if (!("documentPictureInPicture" in window)) return;
   if (pip && !pip.closed) { pip.focus(); return; }
   try {
     pip = await documentPictureInPicture.requestWindow({ width: 300, height: 190 });
-  } catch { pip = null; return; }
+    pipError = "";
+  } catch (err) {
+    pip = null;
+    pipError = err?.message || String(err);
+    render();
+    return;
+  }
   const link = pip.document.createElement("link");
   link.rel = "stylesheet";
   link.href = new URL("style.css", location.href).href;
@@ -266,7 +273,7 @@ function renderMenu() {
   const items = [["Today's summary", () => togglePanel("summary-panel")]];
   items.push(["Dashboard", () => togglePanel("dashboard-panel")]);
   items.push(m === Mode.DAY_ENDED ? ["Start a new day", ACTIONS.startDay] : ["End my day", ACTIONS.endDay]);
-  if ("documentPictureInPicture" in window) items.push(["Float timer", () => { unlockAudio(); openFloat(); }]);
+  if ("documentPictureInPicture" in window) items.push(["Open floating timer", () => { unlockAudio(); openFloat(); }]);
   items.push(["Export CSV", exportCsv], ["Import CSV", () => $("import-file").click()]);
   items.push(["Start with Windows…", () => togglePanel("help-panel")]);
   const sig = items.map((i) => i[0]).join("|");
@@ -280,19 +287,55 @@ function renderMenu() {
   }));
 }
 
+async function turnOnNotifications() {
+  try { await Notification.requestPermission(); } catch { /* ignore */ }
+  render();
+}
+async function turnOnIdle() {
+  try {
+    if ((await IdleDetector.requestPermission()) === "granted") await startIdle();
+    else idleState = "denied";
+  } catch { idleState = "denied"; }
+  render();
+}
+
+const BLOCKED_HELP = "blocked for this site. To allow it: click the icon at the left of the " +
+  "address bar (in the installed app: ⋯ → App info), set it to Allow, then reload";
+
+let lastStatusSig = "";
 function renderStatus() {
+  const notif = !("Notification" in window) ? "unsupported" : Notification.permission;
+  // [ok, text, fix button label, fix action]
   const parts = [
-    [soundOn(), "Sound on", "Sound off until you click Start"],
-    [canNotify(), "Notifications on", "Notifications off"],
-    [idleState === "on", "Away detection on", idleState === "denied" ? "Away detection refused (only sleep counts)"
-      : idleState === "unsupported" ? "Away detection not supported here" : "Away detection off"],
-    [pip !== null, "Floating timer open", "Floating timer closed"],
-    [storageOk, "Log saved", "Could not save the log"],
+    soundOn() ? [true, "Sound on"] : [false, "Sound off", "Turn on", () => { unlockAudio(); render(); }],
+    notif === "granted" ? [true, "Notifications on"]
+      : notif === "denied" ? [false, `Notifications ${BLOCKED_HELP}`]
+      : notif === "unsupported" ? [false, "Notifications not supported here"]
+      : [false, "Notifications off", "Turn on", turnOnNotifications],
+    idleState === "on" ? [true, "Away detection on"]
+      : idleState === "unsupported" ? [false, "Away detection not supported here (only sleep counts)"]
+      : [false, "Away detection off (only sleep counts)", "Turn on", turnOnIdle],
+    !("documentPictureInPicture" in window) ? [false, "Floating timer not supported in this browser"]
+      : pip ? [true, "Floating timer open"]
+      : [false, pipError ? `Floating timer could not open: ${pipError}` : "Floating timer closed",
+        "Open", () => { unlockAudio(); openFloat(); }],
+    storageOk ? [true, "Log saved"] : [false, "Could not save the log"],
   ];
-  $("status").replaceChildren(...parts.map(([ok, yes, no]) => {
+  // Rebuild only on change, so a button is never replaced under the mouse.
+  const sig = parts.map((x) => x.slice(0, 3).join("|")).join("/");
+  if (sig === lastStatusSig) return;
+  lastStatusSig = sig;
+  $("status").replaceChildren(...parts.map(([ok, text, fixLabel, fix]) => {
     const s = document.createElement("span");
-    s.textContent = `${ok ? "✓" : "•"} ${ok ? yes : no}`;
+    s.textContent = `${ok ? "✓" : "•"} ${text} `;
     if (!ok) s.className = "bad";
+    if (fix) {
+      const b = document.createElement("button");
+      b.className = "fix";
+      b.textContent = fixLabel;
+      b.addEventListener("click", fix);
+      s.append(b);
+    }
     return s;
   }));
 }

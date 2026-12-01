@@ -73,3 +73,5 @@ body.pip .timer { font-size: 34px; margin: 0; }
 body.pip .subtitle { font-size: 12px; }
 body.pip .actions { margin-top: 8px; gap: 5px; }
 body.pip button { font-size: 12px; padding: 4px 8px; }
+.status span { display: inline-flex; align-items: center; gap: 6px; }
+.status button.fix { font-size: 12px; padding: 2px 8px; }

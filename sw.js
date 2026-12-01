@@ -1,5 +1,5 @@
 // EyeBreak service worker: offline loading and notification buttons.
-const CACHE = "eyebreak-v1";
+const CACHE = "eyebreak-v2";
 const FILES = ["./", "index.html", "style.css", "app.js", "core.js",
   "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 
