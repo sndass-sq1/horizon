@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EyeBreak</title>
+<meta name="description" content="A 20-20-20 eye break reminder that keeps the cycle running by itself.">
+<meta name="theme-color" content="#24292f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EyeBreak <small id="fast-tag" hidden>fast test mode</small></h1>
+  </header>
+
+  <section id="gate" class="banner" hidden>
+    <p><b>Click Start to turn on sound and the floating timer.</b>
+      Browsers need one click each time the window opens. The timer is
+      already running.</p>
+    <button id="start-btn" class="primary">Start</button>
+  </section>
+
+  <section id="other-copy" class="banner warn" hidden>
+    <p><b>EyeBreak is already running in another window or tab.</b>
+      This one stays idle so you don't get two timers. Close it and use the
+      other one.</p>
+  </section>
+
+  <section id="card" class="card c-grey" aria-live="polite">
+    <div id="title" class="title"></div>
+    <div id="timer" class="timer">--:--</div>
+    <div id="subtitle" class="subtitle"></div>
+    <div id="actions" class="actions"></div>
+  </section>
+
+  <nav id="menu" class="menu" aria-label="EyeBreak menu"></nav>
+
+  <section id="status" class="status"></section>
+
+  <section id="summary-panel" class="panel" hidden>
+    <h2>Today's summary</h2>
+    <dl id="summary"></dl>
+  </section>
+
+  <section id="dashboard-panel" class="panel" hidden>
+    <h2>Dashboard</h2>
+    <div id="dashboard"></div>
+  </section>
+
+  <section id="help-panel" class="panel" hidden>
+    <h2>Start EyeBreak with Windows</h2>
+    <ol>
+      <li>In Edge, click the <b>App available</b> icon in the address bar
+        (or <b>⋯ → Apps → Install this site as an app</b>).</li>
+      <li>Open <b>edge://apps</b>, find EyeBreak, open its details and turn on
+        <b>Start on device login</b>.</li>
+      <li>Each morning, click <b>Start</b> once in the window that opens.</li>
+    </ol>
+    <p>Your log stays in this browser only. Use <b>Export CSV</b> now and
+      then to keep a copy.</p>
+  </section>
+</main>
+
+<dialog id="pause-dialog">
+  <form id="pause-form" method="dialog">
+    <h2>Pause reminders</h2>
+    <p class="row">
+      <label><input type="radio" name="kind" value="Meeting"> Meeting</label>
+      <label><input type="radio" name="kind" value="Lunch"> Lunch</label>
+    </p>
+    <p class="row"><label>For <input id="pause-min" name="minutes" inputmode="numeric" size="4" autocomplete="off"> minutes</label></p>
+    <p id="pause-error" class="error" role="alert"></p>
+    <p class="row right">
+      <button value="ok" class="primary">Pause</button>
+      <button value="cancel" formnovalidate>Cancel</button>
+    </p>
+  </form>
+</dialog>
+
+<input id="import-file" type="file" accept=".csv,text/csv" hidden>
+</body>
+</html>
